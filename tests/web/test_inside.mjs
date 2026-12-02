@@ -111,3 +111,33 @@ test('shown, comboKey and recNote: the two Show only switches', () => {
   assert.match(I.recNote('both', rec, 0.1), /^The strongest three of the side the market leaned to; nothing on a mixed morning\. Costs counted at 0\.10 %/);
   assert.match(I.recNote('mkt', rec, 0.1), /not a forecast\.$/); assert.match(I.recNote('star', rec, 0.1), /closed furthest from VWAP/);
 });
+
+// ---- the page's own stylesheet ----
+// The script marks a row by adding a class to its wrapper: `t` (target) / `s` (stopped), `done`, `off`, `sel`, `flash`.
+// A rule written for one of those classes on its own therefore restyles the wrapper too. On 2 Dec 2026 `.s{display:flex}`,
+// meant for the symbol cell, turned every stopped row into a flex box: its card opened as a 9-pixel strip beside the row,
+// the row moved to the middle of a 1,700-pixel gap and the rest of the list left the screen.
+const ROW_STATES = ['t', 's', 'done', 'off', 'sel', 'flash'];
+function selectors(css) {
+  const out = []; let buf = '';
+  for (const ch of css.replace(/\/\*[\s\S]*?\*\//g, '')) {
+    if (ch === '{') { const pre = buf.trim(); buf = ''; if (pre && !pre.startsWith('@')) pre.split(',').forEach(s => out.push(s.trim())); }
+    else if (ch === '}' || ch === ';') buf = '';
+    else buf += ch;
+  }
+  return out;
+}
+const bareState = sel => new RegExp(`^\\.(${ROW_STATES.join('|')})(::?[\\w-]+(\\([^)]*\\))?)*$`).test(sel.split(/\s*[>+~]\s*|\s+/)[0]);
+
+test('selectors: the rules of a stylesheet, media blocks and keyframes included', () => {
+  assert.deepEqual(selectors('.a{x:1}.b .c,.d>.e{y:2;z:3}/* .s{} */@media (max-width:9px){ .f{g:h} .i:hover{j:k}}@keyframes m{from{o:0}to{o:1}}'),
+    ['.a', '.b .c', '.d>.e', '.f', '.i:hover', 'from', 'to']);
+  assert.deepEqual(['.s', '.s b', '.t:hover', '.done > i', '.rw.s', '.rw.s .dot', '.pill.s', '.ob .s', '.sym', '.st', '.row .s', 'i.s'].filter(bareState), ['.s', '.s b', '.t:hover', '.done > i']);
+});
+
+test('page css: a class the script puts on a row is never styled on its own', () => {
+  const html = readFileSync(path.join(here, '../../web/inside-open.html'), 'utf8');
+  const css = Array.from(html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), m => m[1]).join('\n');
+  assert.ok(selectors(css).length > 100, 'the stylesheet was read');
+  assert.deepEqual(selectors(css).filter(bareState), []);
+});

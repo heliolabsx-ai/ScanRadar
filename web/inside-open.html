@@ -113,7 +113,7 @@ body{background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans);-webkit-fon
 .rw{border-bottom:1px solid var(--line)}.rw:last-child{border-bottom:0}
 .row{all:unset;box-sizing:border-box;display:grid;grid-template-columns:142px 138px minmax(50px,1fr) 104px;gap:12px;align-items:center;width:100%;padding:9px 16px;cursor:pointer;transition:background .15s}
 .row:hover{background:var(--panel2)}.rw.sel .row{background:var(--panel2)}
-.s{display:flex;align-items:center;gap:6px;min-width:0}.s b{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.sym{display:flex;align-items:center;gap:6px;min-width:0}.sym b{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
 .star{font-style:normal;color:var(--amber);font-size:12px;flex:none;margin-right:-2px}
 .sd{font:500 10px/16px var(--mono);width:16px;height:16px;border-radius:4px;text-align:center;font-style:normal;flex:none}
 .sd.L{background:var(--bull-soft);color:var(--bull)}.sd.S{background:var(--bear-soft);color:var(--bear)}
@@ -222,7 +222,7 @@ body{background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans);-webkit-fon
   .tiles{gap:8px}.tile{padding:9px 12px}.tile .v{font-size:21px}
   .ch{padding:10px 12px 9px}
   .row{grid-template-columns:auto minmax(0,1fr);grid-template-areas:"s stt" "p tk";gap:7px 12px;padding:10px 12px}
-  .row .s{grid-area:s}.row .stt{grid-area:stt}.row .p{grid-area:p;justify-content:flex-start}.row .tk{grid-area:tk;min-width:60px}
+  .row .sym{grid-area:s}.row .stt{grid-area:stt}.row .p{grid-area:p;justify-content:flex-start}.row .tk{grid-area:tk;min-width:60px}
   .card{margin:2px 8px 12px;padding:12px}
   .dh{flex-wrap:wrap}.dnow{font-size:24px}.dnow small{display:block;margin:4px 0 0}.dres{text-align:left}
   .dg{grid-template-columns:minmax(0,1fr);gap:14px}
@@ -336,7 +336,7 @@ function buildCol(id, rows){
   rows.forEach((r, i) => {
     const w = document.createElement('div'); w.className = 'rw'; w.style.setProperty('--i', i);
     w.innerHTML = `<button class="row" aria-expanded="false" title="Touch for levels and the chart">
-      <span class="s">${r.star ? '<i class="star" title="one of the three strongest on this side">★</i>' : ''}<b>${esc(r.sym)}</b><i class="sd ${r.long ? 'L' : 'S'}">${r.long ? 'L' : 'S'}</i></span>
+      <span class="sym">${r.star ? '<i class="star" title="one of the three strongest on this side">★</i>' : ''}<b>${esc(r.sym)}</b><i class="sd ${r.long ? 'L' : 'S'}">${r.long ? 'L' : 'S'}</i></span>
       <span class="p"><span class="px"></span><span class="pl"></span></span>
       <span class="tk"><i class="e0"></i><i class="e1"></i><i class="fl"></i><i class="en" style="left:${(Math.max(0, Math.min(1, r.f0)) * 100).toFixed(1)}%"></i><i class="dot"></i></span>
       <span class="stt"><span class="pill">open</span></span></button><div class="det"><div class="in"></div></div>`;
