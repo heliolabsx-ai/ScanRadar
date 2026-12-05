@@ -154,14 +154,15 @@
   }
   const NO_SHARES = { zero_distance: 'stop equals entry', delivery_no_short: 'delivery: no shorts', position_cap: 'position cap leaves no shares', max_loss: 'max loss leaves no shares' };
   const rupees = n => '₹' + Math.round(n).toLocaleString('en-IN');
-  // PASS or BLOCK for a new trade, in the order of the day gate (core/gate.py): max trades, day risk, no shares,
-  // already in the stock. hard = it cannot be placed at all; the first two are day rules, his to break knowingly.
+  // PASS or BLOCK for a new trade, on the day gate's rules (core/gate.py). hard = it cannot be placed at all (no
+  // shares, already in the stock): those come first, so the reason shown is the one that stops the order. Max trades
+  // and day risk are day rules, his to break knowingly.
   function gate(p, state, settings) {
+    if (!p.shares) return { state: 'BLOCK', reason: NO_SHARES[p.limited_by] || 'no shares', hard: true };
+    if (state.open[p.sym]) return { state: 'BLOCK', reason: `already in ${p.sym} since ${state.open[p.sym]}`, hard: true };
     if (state.taken >= settings.max_trades) return { state: 'BLOCK', reason: `${state.taken} trades today`, hard: false };
     const used = state.committed + state.realised_losses;
     if (used + p.risk_inr > settings.day_loss) return { state: 'BLOCK', reason: `${rupees(used)} of ${rupees(settings.day_loss)} day risk committed`, hard: false };
-    if (!p.shares) return { state: 'BLOCK', reason: NO_SHARES[p.limited_by] || 'no shares', hard: true };
-    if (state.open[p.sym]) return { state: 'BLOCK', reason: `already in ${p.sym} since ${state.open[p.sym]}`, hard: true };
     return { state: 'PASS', reason: '', hard: false };
   }
 
@@ -197,5 +198,16 @@
     return (server || []).concat(local).sort((a, b) => a.endedAt < b.endedAt ? 1 : a.endedAt > b.endedAt ? -1 : 0);
   }
 
-  root.ScanPractice = { MIN0, COST_PCT, hhmm, toMin, bars, lastClose, priceAt, levelsAt, plan, open, amend, stepBar, close, mark, advance, after, ledger, gate, report, lifetime, record, history };
+  // The finished sessions the server has not taken yet (localStorage practice.unsent), shared by every tab of the
+  // browser: what is stored now joined with what this tab holds, one record added or dropped. Never one tab's list
+  // written over another's. Sending is an upsert by id, so a record that comes back from another tab's copy is only
+  // sent once more.
+  function outbox(stored, mine, add, dropId) {
+    const by = new Map(), list = x => Array.isArray(x) ? x : [];
+    list(stored).concat(list(mine), add ? [add] : []).forEach(s => { if (s && s.id && Array.isArray(s.trades)) by.set(s.id, s); });
+    if (dropId != null) by.delete(dropId);
+    return [...by.values()].sort((a, b) => a.endedAt < b.endedAt ? 1 : a.endedAt > b.endedAt ? -1 : 0);
+  }
+
+  root.ScanPractice = { MIN0, COST_PCT, hhmm, toMin, bars, lastClose, priceAt, levelsAt, plan, open, amend, stepBar, close, mark, advance, after, ledger, gate, report, lifetime, record, history, outbox };
 })(typeof window !== 'undefined' ? window : globalThis);

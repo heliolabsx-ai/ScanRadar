@@ -50,6 +50,20 @@ def _odds_or_empty(con, day: dt.date, upto: dt.datetime | None = None) -> dict |
         return None
 
 
+TRADES_DONE_TTL = 400 * 86400        # tradesdone:{day}: the day's trade rows are backfilled; missing = /api/alarms prepares the day again
+
+
+@app.on_event("startup")
+async def _clear_stale_prep():
+    """A preparation does not survive a restart, but its prep:{day} key would: the board would say "preparing" with
+    nothing running and the next preparation of that day would wait for the key to expire."""
+    try:
+        async for key in R.scan_iter("prep:*"):
+            await R.delete(key)
+    except Exception:  # noqa: BLE001
+        logging.getLogger("api").exception("clearing stale prep keys failed")
+
+
 @app.on_event("startup")
 async def _start_live_patterns():
     if os.environ.get("PATTERNS_LIVE", "1") != "0":
@@ -159,10 +173,14 @@ def _prepare_day(day: dt.date) -> None:
         _redis.from_url(os.environ["REDIS_URL"], decode_responses=True).set(f"patdone:{day}:{detector_hash()}", "1", ex=30 * 86400)
         try:                                          # idempotent: stored refs are skipped, only open rows get settled
             tr.backfill_day(con, day, tr.get_settings(con))
-            _redis.from_url(os.environ["REDIS_URL"], decode_responses=True).set(f"tradesdone:{day}", "1", ex=30 * 86400)
+            _redis.from_url(os.environ["REDIS_URL"], decode_responses=True).set(f"tradesdone:{day}", "1", ex=TRADES_DONE_TTL)
         except Exception:  # noqa: BLE001
             con.rollback()
             logging.getLogger("api").exception("trades backfill %s failed", day)
+            try:                                      # not on every view of the day: the board asks again in an hour
+                _redis.from_url(os.environ["REDIS_URL"], decode_responses=True).set(f"tradesdone:{day}", "failed", ex=3600)
+            except Exception:  # noqa: BLE001
+                pass
         if hs.rank_timeline(con, day) is None:
             hs.build_timeline(connect, day)
         # warm the frames a viewer lands on: the close and every half hour
@@ -629,10 +647,11 @@ async def alarms_board(day: str, at: str | None = None):
     # A preparation still running has the alarms in but not yet the pattern and trade rows: the board says so. Read
     # before the rows, so a preparation that ends in between costs one more poll, never an unfinished board called ready.
     preparing = settled and bool(await R.exists(f"prep:{d}"))
+    backfilled = not settled or bool(await R.exists(f"tradesdone:{d}"))      # a preparation cut short (a restart) left the alarms without their trade rows
 
     def q():
         with connect() as con:
-            need = settled and (al.replay_needed(con, d, al.scan_files()) or al.outcomes_needed(con, d))
+            need = settled and (not backfilled or al.replay_needed(con, d, al.scan_files()) or al.outcomes_needed(con, d))
             return bool(need), alm.board(con, ld.desk_redis(), d, at_dt, live, bool(need) or preparing)
     need, body = await asyncio.get_running_loop().run_in_executor(None, q)
     if need:

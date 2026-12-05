@@ -12,7 +12,7 @@
 <script src="trades.js?v=5e3d8fa"></script>
 <script src="alarms.js?v=eb3a7a1"></script>
 <script src="structure.js?v=9337f0c"></script>
-<script src="practice.js?v=b1ca54b"></script>
+<script src="practice.js?v=ed5cdf0"></script>
 <style>
 /* Layout: control strip → sector/breadth rail → bull/bear card grid → detail panel with canvas chart. Terminal-style data UI. */
 :root{
@@ -754,7 +754,7 @@ function drawChart(a){
   let CC = chartCache.calc;
   if(!CC || CC.key !== ckey){
     const forming = (bars, tf) => { const L = bars[bars.length - 1]; if(L && L.day === ser.day && L.m + tf > ser.atMin) L.stub = true; return bars; };
-    CC = chartCache.calc = {key: ckey, BARS: forming(SX.resample(ser.ms, tfm), tfm), B5: forming(SX.resample(ser.msStruct, 5), 5), idx: {}, lidx: {}};
+    CC = chartCache.calc = {key: ckey, sym: a.symbol, day: ser.day, at: ser.at, BARS: forming(SX.resample(ser.ms, tfm), tfm), B5: forming(SX.resample(ser.msStruct, 5), 5), idx: {}, lidx: {}};
     CC.st = SX.structure(CC.B5, S.swing); CC.VW = vwapBySession(ser.ms);
     ser.ms.forEach((c, k) => { const kk = c.day + '|' + Math.floor(c.m / tfm); if(CC.idx[kk] == null) CC.idx[kk] = k; CC.lidx[kk] = k; });
     CC.BARS.forEach(b => { CC.idx[b.day + '|' + b.slot] = b.i; });
@@ -1947,7 +1947,7 @@ function fillStructureUI(){
 // While the tab is shown the dashboard's as-of minute IS the practice clock, so the one chart renderer cuts there.
 const PH = ScanPractice;
 const PX = {ses: null, sym: null, a: null, bars: {}, refs: {}, feed: [], cols: [], feedDay: null, feedErr: false, feedErrs: 0, feedPending: false, feedStuck: false, feedPolls: 0, feedTimer: null, playing: false, speed: 1, timer: null,
-            side: 'long', stop: null, target: null, from: null, hist: [], server: null, unsent: [], sent: [], histState: 'loading', sending: false, sendErr: '', loaded: false, fcol: 'alarms', note: null, err: '', sig: {}, own: false};
+            side: 'long', stop: null, target: null, from: null, hist: [], server: null, unsent: [], sent: [], curId: null, histState: 'loading', sending: false, sendErr: '', loaded: false, fcol: 'alarms', note: null, err: '', sig: {}, own: false};
 const pxT = () => PX.ses ? (PX.ses.done ? PX.ses.flatM : PX.ses.t) : 0;                 // the minute on the screen
 const pxAt = () => minToHHMM(pxT());
 const px2 = n => Math.round(n * 100) / 100;
@@ -1965,14 +1965,24 @@ const pxTwoDays = () => { if(S.cdays < 2){ S.cdays = 2; S.cview = null; chartCac
 // (GET / POST /api/practice/sessions), the same in every browser; a finished session waits in practice.unsent until the
 // server has taken it, so one is never lost to a dropped connection.
 function pxLoadStore(){
-  try{ const cur = JSON.parse(localStorage.getItem('practice.current') || 'null'); if(cur && cur.day && Array.isArray(cur.trades) && !cur.done){ PX.sym = cur.sym || null; PX.from = cur.from || null; delete cur.sym; delete cur.from; PX.ses = cur; } }catch(e){}
-  try{ const u = JSON.parse(localStorage.getItem('practice.unsent') || '[]'); PX.unsent = Array.isArray(u) ? u.filter(x => x && x.id && Array.isArray(x.trades)) : []; }catch(e){ PX.unsent = []; }
+  try{ const cur = JSON.parse(localStorage.getItem('practice.current') || 'null'); if(cur && cur.day && Array.isArray(cur.trades) && !cur.done){ PX.sym = cur.sym || null; PX.from = cur.from || null; delete cur.sym; delete cur.from; PX.ses = cur; PX.curId = cur.id; } }catch(e){}
+  pxOutbox();
   PX.hist = PH.history(PX.server, PX.unsent);
 }
+// practice.current belongs to the tab that runs the session: a tab on the start screen or in a review never removes it.
+// One session in progress per browser: a session started in a second tab takes the place of the first in the store.
 function pxSave(){
-  try{ if(PX.ses && !PX.ses.done) localStorage.setItem('practice.current', JSON.stringify({...PX.ses, sym: PX.sym, from: PX.from})); else localStorage.removeItem('practice.current'); }catch(e){}
+  try{
+    if(PX.ses && !PX.ses.done){ localStorage.setItem('practice.current', JSON.stringify({...PX.ses, sym: PX.sym, from: PX.from})); PX.curId = PX.ses.id; }
+    else if(PX.curId){ const cur = JSON.parse(localStorage.getItem('practice.current') || 'null'); if(!cur || cur.id === PX.curId) localStorage.removeItem('practice.current'); PX.curId = null; }
+  }catch(e){}
 }
-function pxSaveUnsent(){ try{ if(PX.unsent.length) localStorage.setItem('practice.unsent', JSON.stringify(PX.unsent)); else localStorage.removeItem('practice.unsent'); }catch(e){} }
+// The outbox is shared by every tab: read afresh, joined with what this tab holds, one record added or dropped, written back.
+function pxOutbox(add, dropId){
+  let stored = []; try{ stored = JSON.parse(localStorage.getItem('practice.unsent') || '[]'); }catch(e){}
+  PX.unsent = PH.outbox(stored, PX.unsent, add, dropId);
+  try{ if(PX.unsent.length) localStorage.setItem('practice.unsent', JSON.stringify(PX.unsent)); else localStorage.removeItem('practice.unsent'); }catch(e){}
+}
 const pxPlayed = () => { const n = {}; PX.hist.forEach(h => { n[h.day] = (n[h.day] || 0) + 1; }); return n; };
 const pxDayOpt = (d, played) => pxDayText(d) + (played[d] ? ` · practised ${played[d]}×` : '');
 function pxHistChanged(){
@@ -1991,14 +2001,15 @@ async function pxLoadHist(){
 }
 // Send what the server has not taken yet, the oldest first. A session it refuses stays in this browser and is shown as such.
 async function pxSendUnsent(){
-  if(PX.sending || !PX.unsent.length) return; PX.sending = true; PX.sendErr = '';
+  if(PX.sending) return; pxOutbox(); if(!PX.unsent.length) return;                               // another tab's waiting sessions go too
+  PX.sending = true; PX.sendErr = '';
   const tried = new Set(); let down = false;
   for(let rec; !down && (rec = PX.unsent.slice().reverse().find(u => !tried.has(u.id))); ){      // found afresh each round: a session finished meanwhile goes too
     tried.add(rec.id); let ok = false;
     try{ const res = await fetch('/api/practice/sessions', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(PH.record(rec))});
       ok = res.ok; if(!ok){ const j = await res.json().catch(() => ({})); PX.sendErr = typeof j.detail === 'string' ? j.detail : 'the server answered ' + res.status; down = res.status >= 500; } }
     catch(e){ PX.sendErr = 'no answer from the server'; down = true; }                          // the others would fail the same way
-    if(ok){ const kept = PH.record(rec); PX.sent.push(kept); PX.unsent = PX.unsent.filter(u => u.id !== rec.id); PX.server = [kept].concat((PX.server || []).filter(x => x.id !== rec.id)); pxSaveUnsent(); }
+    if(ok){ const kept = PH.record(rec); PX.sent.push(kept); PX.server = [kept].concat((PX.server || []).filter(x => x.id !== rec.id)); pxOutbox(null, rec.id); }
   }
   PX.sending = false; pxHistChanged();
 }
@@ -2032,6 +2043,7 @@ function pxStart(day){
   pxTwoDays(); pxClock(); pxSave(); renderPractice(); pxLoadFeed();
 }
 function pxReview(id){
+  if(PX.ses && !PX.ses.done) return;                          // a running session is never replaced (and its day never shown to the close)
   const h = PX.hist.find(x => x.id === id); if(!h) return; pxPause();
   const flatM = hhmmToMin((h.settings && h.settings.flat_by) || '15:20');
   PX.ses = {...h, t: flatM, flatM, done: true, review: true};
@@ -2106,16 +2118,17 @@ async function pxFinish(){
   else if(ses.endM == null) ses.endM = ses.flatM;
   ses.endedAt = new Date().toISOString();
   ses.trades.forEach(tr => { tr.after = PH.after(tr, PX.bars[tr.sym], ses.flatM); });
-  const rec = PH.record(ses);
-  PX.unsent = [rec].concat(PX.unsent.filter(u => u.id !== rec.id)); pxSaveUnsent(); PX.hist = PH.history(PX.server, PX.unsent);      // kept in this browser first, then sent
-  pxSave(); pxClock(); renderPractice(); window.scrollTo({top: 0});
+  pxOutbox(PH.record(ses)); PX.hist = PH.history(PX.server, PX.unsent);      // kept in this browser first, then sent
+  pxSave();
+  if(S.view === 'practice'){ pxClock(); renderPractice(); window.scrollTo({top: 0}); }      // he may have left the tab while the candles loaded: pxEnter draws it when he is back
   pxSendUnsent();
 }
 
 // ----- levels and the ticket's plan -----
 function pxLevels(sym){
   sym = sym || PX.sym; const B = sym && PX.bars[sym]; if(!B || !PX.ses) return null;
-  const L = PH.levelsAt(B, pxT()), ref = PX.refs[sym] || {}, sn = sym === PX.sym && chartCache.key === sym + '|' + PX.ses.day ? structureNow() : null;
+  const L = PH.levelsAt(B, pxT()), ref = PX.refs[sym] || {}, c = chartCache.calc;
+  const sn = sym === PX.sym && c && c.sym === sym && c.day === PX.ses.day && c.at === pxAt() ? structureNow() : null;      // the structure of THIS minute only: one left from a later minute would show swings he could not have had
   return {...L, pdh: +ref.prev_high || null, pdl: +ref.prev_low || null, pc: +ref.prev_close || null, swH: sn && sn.st ? sn.st.upLevel : null, swL: sn && sn.st ? sn.st.dnLevel : null};
 }
 // A first plan for the ticket: the picked alarm's own levels when they are on the right sides of the price, else the
@@ -2234,7 +2247,7 @@ function pxRenderMain(build){
     d.innerHTML = `<div class="pxhead"><div><span class="sym">${esc(sym)}</span><span class="sec">${esc(S.sectorsOf[sym] || '')}</span></div><div class="now"><b id="pxPx">—</b><span id="pxPct"></span></div></div>
       <div class="tfrow">${TFS.filter(t => t !== '1D').map(t => `<button class="tf ${curTf() === t ? 'on' : ''}" data-tf="${t}">${t}</button>`).join('')}<span class="readout mono"></span></div>
       <canvas class="chart" width="900" height="540"></canvas>`;
-    wireChart(PX.a).then(() => { if(PX.sym !== sym || !PX.ses || PX.ses.day !== day) return;
+    wireChart(PX.a).then(() => { if(PX.sym !== sym || !PX.ses || PX.ses.day !== day || S.view !== 'practice') return;
       if(chartCache.key === sym + '|' + day && chartCache.data){ PX.bars[sym] = PH.bars(chartCache.data); PX.refs[sym] = chartCache.ref || {}; }
       if(PX.stop == null && !pxOpenIn(sym) && !PX.ses.done) pxPrefill();
       pxUpdMain(); pxRenderTicket(true); pxUpdKpis(); pxUpdPos(); });
@@ -2342,13 +2355,13 @@ function pxRenderReport(){
 }
 function pxRenderHist(){
   const d = $('pxHist'); if(!d) return;
-  const H = PX.hist, L = PH.lifetime(H), A = L.all, slips = L.broke + L.widened, held = PX.unsent.length, loading = PX.histState === 'loading';
+  const H = PX.hist, L = PH.lifetime(H), A = L.all, slips = L.broke + L.widened, held = PX.unsent.length, loading = PX.histState === 'loading', running = !!(PX.ses && !PX.ses.done);
   const state = (PX.histState === 'error' ? `<div class="pxwait">Your record did not load from the server${H.length ? ': this list holds only the sessions this browser still keeps' : ''}. <button id="pxHistRetry">try again</button></div>` : '')
     + (held && !loading ? `<div class="pxwait">${held} finished session${held > 1 ? 's are' : ' is'} kept in this browser until the server takes ${held > 1 ? 'them' : 'it'}${PX.sendErr ? ` (${esc(PX.sendErr)})` : ''}. <button id="pxSendNow" ${PX.sending ? 'disabled' : ''}>${PX.sending ? 'sending…' : 'send now'}</button></div>` : '');
   const one = (name, x) => `<div class="kpi"><div class="l">${name}</div><div class="n ${x.n ? (x.r >= 0 ? 'up' : 'dn') : ''}">${x.n ? pxR(x.avgR) + ' <small>a trade</small>' : '—'}</div><div class="sub">${x.n ? `${x.n} trade${x.n > 1 ? 's' : ''} · ${x.winPct} % won · ${pxInr(x.net)}` : 'no trade yet'}</div></div>`;
   const when = iso => { const t = new Date(iso); return isNaN(t) ? '' : t.toLocaleDateString('en-IN', {day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata'}); };
   d.innerHTML = `<p class="eyebrow"><span>Your practice so far</span><span class="mono">${!H.length && PX.histState !== 'ok' ? (loading ? 'loading…' : 'not loaded') : `${L.sessions} session${L.sessions === 1 ? '' : 's'} · ${A.n} trade${A.n === 1 ? '' : 's'}`}</span></p>` + state + (H.length ? `<div class="pxkpis" style="margin-bottom:10px">${one('All trades', A)}${one('Long', L.long)}${one('Short', L.short)}<div class="kpi"><div class="l">Your rules</div><div class="n ${slips ? 'am' : ''}">${slips ? `${slips} slip${slips > 1 ? 's' : ''}` : 'kept'}</div><div class="sub">${L.broke} past a day rule · ${L.widened} stop moved away</div></div></div>
-    <div class="twrap"><table class="pt"><thead><tr><th>Practised</th><th>Session</th><th>Trades</th><th>Won</th><th>Long</th><th>Short</th><th>R</th><th>₹ after costs</th><th></th></tr></thead><tbody>${H.map(h => { const r = PH.report(h.trades); return `<tr><td>${esc(when(h.endedAt))}${h.unsent ? '<span class="u am">this browser only</span>' : ''}</td><td>${esc(pxDayText(h.day))}</td><td>${r.all.n}</td><td>${r.all.n ? r.all.winPct + ' %' : '—'}</td><td>${r.long.n ? `${r.long.n} · ${pxR(r.long.r)}` : '—'}</td><td>${r.short.n ? `${r.short.n} · ${pxR(r.short.r)}` : '—'}</td><td class="${r.all.r >= 0 ? 'up' : 'dn'}">${r.all.n ? pxR(r.all.r) : '—'}</td><td class="${r.all.net >= 0 ? 'up' : 'dn'}">${r.all.n ? pxInr(r.all.net) : '—'}</td><td><button data-review="${esc(h.id)}">review</button></td></tr>`; }).join('')}</tbody></table></div>`
+    <div class="twrap"><table class="pt"><thead><tr><th>Practised</th><th>Session</th><th>Trades</th><th>Won</th><th>Long</th><th>Short</th><th>R</th><th>₹ after costs</th><th></th></tr></thead><tbody>${H.map(h => { const r = PH.report(h.trades); return `<tr><td>${esc(when(h.endedAt))}${h.unsent ? '<span class="u am">this browser only</span>' : ''}</td><td>${esc(pxDayText(h.day))}</td><td>${r.all.n}</td><td>${r.all.n ? r.all.winPct + ' %' : '—'}</td><td>${r.long.n ? `${r.long.n} · ${pxR(r.long.r)}` : '—'}</td><td>${r.short.n ? `${r.short.n} · ${pxR(r.short.r)}` : '—'}</td><td class="${r.all.r >= 0 ? 'up' : 'dn'}">${r.all.n ? pxR(r.all.r) : '—'}</td><td class="${r.all.net >= 0 ? 'up' : 'dn'}">${r.all.n ? pxInr(r.all.net) : '—'}</td><td><button data-review="${esc(h.id)}" ${running ? 'disabled title="End the running session first"' : ''}>review</button></td></tr>`; }).join('')}</tbody></table></div>`
     : loading || PX.histState === 'error' ? '' : `<div class="mut" style="font-size:12px;line-height:1.55">No finished session yet. Each one you finish lands here with its long and its short results, so the difference between your two sides builds up over the sessions.</div>`);
 }
 

@@ -156,13 +156,17 @@ test('ledger: open risk at the present stop, realised after costs, the gate clos
   assert.equal(P.ledger([a], { ...S, day_loss: 1500 }).gate_state, 'CLOSED');
 });
 
-test('gate: max trades, then day risk, then no shares, then already in the stock', () => {
+test('gate: what cannot be placed first (no shares, already in the stock), then the day rules he may break (max trades, day risk)', () => {
   const p = { sym: 'X', shares: 10, risk_inr: 500, limited_by: 'max_loss' }, st = { taken: 0, committed: 0, realised_losses: 0, open: {} };
   assert.deepEqual(P.gate(p, st, S), { state: 'PASS', reason: '', hard: false });
   assert.deepEqual(P.gate(p, { ...st, taken: 5 }, S), { state: 'BLOCK', reason: '5 trades today', hard: false });
   assert.deepEqual(P.gate(p, { ...st, committed: 4000, realised_losses: 1600 }, S), { state: 'BLOCK', reason: '₹5,600 of ₹6,000 day risk committed', hard: false });
   assert.deepEqual(P.gate({ ...p, shares: 0, risk_inr: 0, limited_by: 'position_cap' }, st, S), { state: 'BLOCK', reason: 'position cap leaves no shares', hard: true });
   assert.deepEqual(P.gate(p, { ...st, open: { X: '10:05' } }, S), { state: 'BLOCK', reason: 'already in X since 10:05', hard: true });
+  // a day rule is spent AND the order cannot be placed: the reason shown is the one that stops it
+  assert.deepEqual(P.gate({ ...p, shares: 0, risk_inr: 0, limited_by: 'max_loss' }, { ...st, taken: 5 }, S), { state: 'BLOCK', reason: 'max loss leaves no shares', hard: true });
+  assert.deepEqual(P.gate(p, { ...st, taken: 5, open: { X: '10:05' } }, S), { state: 'BLOCK', reason: 'already in X since 10:05', hard: true });
+  assert.deepEqual(P.gate(p, { ...st, taken: 5, committed: 6000 }, S), { state: 'BLOCK', reason: '5 trades today', hard: false });
 });
 
 test('report: the whole, each side, how trades ended, rules broken; an open trade is left out', () => {
@@ -195,4 +199,14 @@ test('history: the server record plus the sessions it has not taken yet, the las
   assert.equal(H[0].unsent, undefined); assert.equal(H[1].unsent, true);      // b is on the server: its copy in this browser is done with
   assert.deepEqual(P.history(null, null), []);
   assert.deepEqual(P.history(null, [s('z', '2026-12-04T10:00:00.000Z')]).map(x => [x.id, x.unsent]), [['z', true]]);      // the server did not answer
+});
+
+test('outbox: what the browser stores joined with what this tab holds, one record added or dropped', () => {
+  const s = (id, endedAt) => ({ id, endedAt, trades: [] });
+  const a = s('a', '2026-12-01T10:00:00.000Z'), b = s('b', '2026-12-02T10:00:00.000Z'), c = s('c', '2026-12-03T10:00:00.000Z');
+  assert.deepEqual(P.outbox([a], [b], c).map(x => x.id), ['c', 'b', 'a']);            // another tab's waiting session (a) is never written over
+  assert.deepEqual(P.outbox([a, b], [b], null, 'b').map(x => x.id), ['a']);           // sent: gone from the store and from this tab
+  assert.equal(P.outbox([a], [a], { ...a, endM: 5 })[0].endM, 5);                     // the same id again replaces
+  assert.deepEqual(P.outbox(null, null), []);
+  assert.deepEqual(P.outbox([{ id: 'x' }, null, 7, a], 'junk').map(x => x.id), ['a']);   // what is not a session is left out
 });

@@ -273,3 +273,13 @@ def test_ensure_replay_alerts_replays_a_marked_scan_again_when_its_file_changed(
     ensure_replay_alerts(con, dt.date(2026, 10, 16), {"X": df}, {"X": {"prev_close": 100.0, "prev_high": 101.0, "prev_low": 99.0}},
                          [({"name": "quiet", "timeframe": "5m", "side": "long"}, "h2")], now=T("09:15") + dt.timedelta(days=1))
     assert calls == ["quiet"] and any("INSERT INTO replay_done" in q for q in con.cur.executed)
+
+
+def test_ensure_replay_alerts_drops_the_marks_of_scans_that_are_gone():
+    # a parked scan's rows go as orphans; its mark must go too, or the scan would read "replayed, no fire" once it is back
+    day, settled = dt.date(2026, 10, 16), T("09:15") + dt.timedelta(days=1)
+    con = _MarksCon([("parked", "h9")], [("parked", "h9"), ("quiet gone", "h8"), ("kept", "h1")])
+    ensure_replay_alerts(con, day, frames={"X": object()}, refs={}, scans=[({"name": "kept", "timeframe": "5m"}, "h1")], now=settled)
+    dels = [(q, p) for q, p in zip(con.cur.executed, con.cur.params) if "DELETE FROM replay_done" in q]
+    assert len(dels) == 1 and tuple(dels[0][1]) == (day, ["parked", "quiet gone"])
+    assert any("DELETE FROM alerts" in q for q in con.cur.executed) and con.commits == 1

@@ -168,6 +168,9 @@ def ensure_replay_alerts(con, day: dt.date, frames: dict, refs: dict, scans: lis
         leans: dict = {}                          # (digest group, fire minute) -> the market's lean, shared by the group's scans
         for gone in set(have) - current:          # scan file renamed/removed: its replay rows are orphans
             cur.execute("DELETE FROM alerts WHERE source='replay' AND scan=%s AND ts>=%s AND ts<%s", (gone, start, end))
+        stale = sorted(set(done) - current)       # and so is its mark: left behind, a scan moved back would read "replayed, no fire"
+        if stale:
+            cur.execute("DELETE FROM replay_done WHERE day=%s AND scan = ANY(%s::text[])", (day, stale))
         for scan, h in scans:
             name = scan["name"]
             if _replay_current(have, done, name, h):
