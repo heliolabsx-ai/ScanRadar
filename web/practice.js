@@ -6,7 +6,7 @@
    open at flat-by is closed at the last close before it. Cash shares; costs are 0.10 % of the entry value.
    Finished sessions are kept on the server (api/practice.py); a session in progress stays in the browser. */
 (function (root) {
-  const MIN0 = 9 * 60 + 15, COST_PCT = 0.10;
+  const MIN0 = 9 * 60 + 15, COST_PCT = 0.10, LAST_M = 375, MIN_BARS = 60;      // 15:30 in minutes from 09:15; the bars that make a session
   const r2 = n => Math.round(n * 100) / 100;
   const hhmm = m => { const t = MIN0 + m; return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
   const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m - MIN0; };
@@ -22,6 +22,9 @@
   function lastClose(B, t) { for (let m = Math.min(t, (B || []).length) - 1; m >= 0; m--) if (B[m]) return B[m].c; return null; }
   // The price on the screen at clock minute t: the open of that minute, else the last close before it.
   function priceAt(B, t) { return B && B[t] ? B[t].o : lastClose(B, t); }
+  // Is this stored day a session to practise on? A market holiday on which the feed sent a stray tick is stored too
+  // (10 Nov 2026 holds one minute): it takes an hour of 1-minute bars between 09:15 and 15:30.
+  function playable(B, min) { let n = 0; for (let m = 0; m <= LAST_M && m < (B || []).length; m++) if (B[m]) n++; return n >= (min || MIN_BARS); }
   // The day so far at clock minute t: the price on the screen, the day's high and low (that price included) and VWAP.
   function levelsAt(B, t) {
     let hi = null, lo = null, pv = 0, vv = 0;
@@ -209,5 +212,5 @@
     return [...by.values()].sort((a, b) => a.endedAt < b.endedAt ? 1 : a.endedAt > b.endedAt ? -1 : 0);
   }
 
-  root.ScanPractice = { MIN0, COST_PCT, hhmm, toMin, bars, lastClose, priceAt, levelsAt, plan, open, amend, stepBar, close, mark, advance, after, ledger, gate, report, lifetime, record, history, outbox };
+  root.ScanPractice = { MIN0, COST_PCT, hhmm, toMin, bars, lastClose, priceAt, playable, levelsAt, plan, open, amend, stepBar, close, mark, advance, after, ledger, gate, report, lifetime, record, history, outbox };
 })(typeof window !== 'undefined' ? window : globalThis);

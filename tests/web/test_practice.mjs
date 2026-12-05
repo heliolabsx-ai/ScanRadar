@@ -210,3 +210,14 @@ test('outbox: what the browser stores joined with what this tab holds, one recor
   assert.deepEqual(P.outbox(null, null), []);
   assert.deepEqual(P.outbox([{ id: 'x' }, null, 7, a], 'junk').map(x => x.id), ['a']);   // what is not a session is left out
 });
+
+test('playable: a stored day is a session only with an hour of bars inside market hours', () => {
+  const run = (n, from = 0) => B(Array.from({ length: n }, (_, i) => [from + i, 100, 101, 99, 100]));
+  assert.equal(P.playable(run(360)), true);                       // a backfilled day: 09:15 to 15:14
+  assert.equal(P.playable(run(60)), true);
+  assert.equal(P.playable(run(59)), false);
+  assert.equal(P.playable(B([[127, 100, 100, 100, 100]])), false);     // a market holiday: one stray minute at 11:22
+  assert.equal(P.playable(run(90, 540)), false);                  // bars after the close are not a session (an evening session)
+  assert.equal(P.playable([]), false); assert.equal(P.playable(null), false);
+  assert.equal(P.playable(run(30), 30), true);                    // the floor can be given
+});
