@@ -142,3 +142,20 @@ CREATE TABLE IF NOT EXISTS index_1m (
   open DOUBLE PRECISION, high DOUBLE PRECISION, low DOUBLE PRECISION, close DOUBLE PRECISION,
   PRIMARY KEY (symbol, ts)
 );
+
+-- 007_practice (kept in sync with db/migrations/007_practice.sql)
+CREATE TABLE IF NOT EXISTS practice_sessions (
+  id        TEXT PRIMARY KEY,                    -- the browser's session id
+  day       DATE NOT NULL,                       -- the stored session that was practised
+  ended_at  TIMESTAMPTZ NOT NULL,                -- when the practice session was finished (wall clock)
+  body      JSONB NOT NULL,                      -- {id, day, startedAt, endedAt, endM, settings, trades: [...]} as the page's engine wrote it
+  saved_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS practice_sessions_ended ON practice_sessions (ended_at DESC);
+CREATE TABLE IF NOT EXISTS replay_done (
+  day        DATE NOT NULL,
+  scan       TEXT NOT NULL,
+  scan_hash  TEXT NOT NULL,                      -- the hash the scan was replayed under (api/alerts.scan_files)
+  at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (day, scan)
+);

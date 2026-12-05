@@ -12,6 +12,7 @@
 <script src="trades.js?v=5e3d8fa"></script>
 <script src="alarms.js?v=eb3a7a1"></script>
 <script src="structure.js?v=9337f0c"></script>
+<script src="practice.js?v=b1ca54b"></script>
 <style>
 /* Layout: control strip → sector/breadth rail → bull/bear card grid → detail panel with canvas chart. Terminal-style data UI. */
 :root{
@@ -292,11 +293,70 @@ canvas.chart{cursor:zoom-in}.lightbox canvas.chart{cursor:crosshair}
 .atl li::before{content:"";position:absolute;left:-19px;top:8px;width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .atl li.alarm.s::before{background:var(--bear)}.atl li.alarm.l::before{background:var(--bull)}.atl li.desk::before{background:var(--accent)}.atl li.exit::before{background:transparent;border:1.5px solid var(--fg);border-radius:1px}
 .atl li.me{font-weight:600}.atl li .tm{font:600 11px var(--mono);color:var(--muted)}
+/* ---- Practice tab: a stored session traded by hand on a clock that only moves forward ---- */
+body.px-on .slider,body.px-on #daypick,body.px-on #live,body.px-on #filters{display:none}
+.pxstart h2{font:600 18px var(--sans);margin:2px 0 8px}.pxstart p{max-width:780px;line-height:1.6;margin:0 0 10px;color:var(--muted);font-size:13px}.pxstart p b{color:var(--fg);font-weight:600}
+.pxstart .go{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0 12px}.pxstart .go button.primary{font-size:13px;padding:9px 18px;background:var(--amber);border-color:var(--amber);color:#1b1f1c;font-weight:600}
+.pxstart .rules{font:500 11px var(--mono);color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 16px}
+.pxbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:10px;position:sticky;top:0;z-index:20;box-shadow:0 6px 14px -10px rgba(0,0,0,.5)}
+.pxbar .day{font:600 12px var(--mono)}.pxbar .day b{color:var(--amber);letter-spacing:.08em;margin-right:8px}
+.pxbar .clk{font:700 22px var(--mono);min-width:68px}
+.pxbar .tr{display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap}.pxbar .tr button{font:600 11px var(--mono);padding:5px 9px}
+.pxbar .tr button.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}.pxbar .tr .play{min-width:84px;font-size:12px}
+.pxbar .sep{width:1px;height:20px;background:var(--line)}
+.pxbar .note{position:absolute;right:10px;bottom:5px;max-width:calc(100% - 20px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:2;font:600 11.5px var(--mono);padding:3px 9px;border-radius:5px;background:var(--bg);border:1px solid var(--line);animation:pop .35s ease}.pxbar .note.win{color:var(--bull);border-color:var(--bull)}.pxbar .note.loss{color:var(--bear);border-color:var(--bear)}
+.pxbar .end{margin-left:auto}
+.pxtrack{position:relative;height:20px;flex:1 1 100%}
+.pxtrack .ln{position:absolute;left:0;right:0;top:3px;height:4px;background:var(--line);border-radius:2px;overflow:hidden}.pxtrack .ln i{display:block;height:100%;width:0;background:var(--amber)}
+.pxtrack span{position:absolute;top:8px;font:500 9px var(--mono);color:var(--muted);transform:translateX(-50%)}
+.pxkpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:10px}@media (max-width:700px){.pxkpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#pxKpis .kpi{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 8px;align-items:baseline;padding:6px 10px}#pxKpis .kpi .n{margin-top:0;text-align:right;font-size:15px}
+#pxKpis .kpi .sub,#pxKpis .kpi .meter{grid-column:1/-1}#pxKpis .kpi .meter{height:4px;margin-top:3px}#pxKpis .kpi .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pxkpis .kpi .n.up{color:var(--bull)}.pxkpis .kpi .n.dn{color:var(--bear)}.pxkpis .kpi .n.am{color:var(--amber)}
+.pxgrid{display:grid;grid-template-columns:250px minmax(0,1fr) 320px;gap:12px;align-items:start}
+@media (max-width:1180px){.pxgrid{grid-template-columns:236px minmax(0,1fr) 278px;gap:10px}}
+@media (max-width:960px){.pxgrid{grid-template-columns:minmax(0,1fr) 278px}.pxfeed{grid-column:1/-1;grid-row:2}}
+@media (max-width:700px){.pxgrid{grid-template-columns:minmax(0,1fr)}.pxfeed{grid-row:auto}}
+.pxmid{display:flex;flex-direction:column;gap:10px;min-width:0}
+#practiceView .eyebrow{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.pxfeed .find input{width:100%;font:12px var(--sans);background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:6px 8px;margin-bottom:6px}
+.pxfeed select{width:100%;margin-bottom:8px}
+.pxlist{max-height:max(260px,calc(100vh - 318px));overflow:auto;display:flex;flex-direction:column;gap:3px}@media (max-width:960px){.pxlist{max-height:190px}}
+.pxfeed{padding:10px 8px}
+.pxrow{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:1px 6px;padding:5px 6px;border-radius:5px;background:var(--bg);border-left:3px solid var(--line);cursor:pointer;font-size:11.5px}
+.pxwait{font-size:11.5px;line-height:1.5;color:var(--muted);padding:8px;border:1px dashed var(--amber);border-radius:5px;margin-bottom:4px}.pxwait button{font:600 10.5px var(--mono);padding:2px 8px;margin-left:6px}
+.pxrow:hover{outline:1px solid var(--line)}.pxrow.sel{outline:1px solid var(--accent)}.pxrow.lg{border-left-color:var(--bull)}.pxrow.sh{border-left-color:var(--bear)}.pxrow.brk{opacity:.7}.pxrow.new{animation:pop .4s ease}
+.pxrow .tm{font:600 10.5px var(--mono);color:var(--muted)}.pxrow .sy{font:700 11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pxrow .pp{font:500 11px var(--mono)}
+.pxrow .pxs{grid-column:2/-1;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pxmain{min-width:0}
+.pxhead{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.pxhead .sym{font:700 20px var(--mono)}.pxhead .sec{font:500 10px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-left:8px}
+.pxhead .now b{font:600 22px var(--mono)}.pxhead .now span{font:700 12px var(--mono);margin-left:8px}
+.pxpick{color:var(--muted);font-size:13px;line-height:1.7;padding:70px 14px;text-align:center}
+.pxsides{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px}
+.pxsides button{font:700 12px var(--mono);padding:8px 6px}.pxsides .lg.on{background:var(--bull);border-color:var(--bull);color:#0b1a10}.pxsides .sh.on{background:var(--bear);border-color:var(--bear);color:#fff}
+.pxfrom{font:500 10.5px var(--mono);color:var(--muted);margin-bottom:4px;line-height:1.45;height:31px;overflow:hidden}.pxfrom b{color:var(--fg)}
+.pxl{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;align-items:center;margin-top:6px}.pxl i{display:block;font:500 9.5px var(--mono);font-style:normal;color:var(--amber);letter-spacing:.04em}.pxl input{width:100%;font:600 13px var(--mono);padding:6px 8px}
+.pxchips{display:flex;flex-wrap:wrap;align-content:flex-start;gap:4px;margin:4px 0 0;height:42px;overflow:hidden}.pxchips button{font:600 10px var(--mono);padding:2px 7px;border-radius:10px;color:var(--muted)}.pxchips button:hover{color:var(--fg)}
+#pxCalc{grid-template-columns:auto minmax(0,1fr);height:88px;align-content:start;overflow:hidden}#pxCalc dd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pxgate{font:500 11px var(--mono);margin-top:8px;display:flex;gap:2px 6px;align-items:center;align-content:flex-start;flex-wrap:wrap;height:34px;overflow:hidden}
+.pxgo{width:100%;margin-top:10px;font:700 13px var(--mono);padding:10px 8px;border-radius:6px}
+.pxgo.lg{background:var(--bull);border-color:var(--bull);color:#0b1a10}.pxgo.sh{background:var(--bear);border-color:var(--bear);color:#fff}.pxgo.warn{background:var(--amber);border-color:var(--amber);color:#1b1f1c}.pxgo:disabled{opacity:.45;cursor:default}
+.pxerr{color:var(--bear);font-size:11.5px;margin-top:6px;min-height:14px}
+.pxopen{font:500 12px var(--mono);line-height:1.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pxopen b{font-weight:600}
+#pxCloseNow{margin:8px 0 6px}#pxAmend{width:100%;margin-top:8px;font:600 11.5px var(--mono);padding:8px 6px}
+.pxp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 8px;padding:6px 8px;border-radius:5px;background:var(--bg);margin-bottom:4px;cursor:pointer;font:500 11.5px var(--mono);border-left:3px solid var(--line)}
+.pxp.on{border-left-color:var(--accent)}.pxp .who{font-weight:700}.pxp .lv{grid-column:1/-1;color:var(--muted);font-size:10.5px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.pxp button{font:600 10px var(--mono);padding:2px 8px}
+#pxReport{margin-bottom:10px;border-color:var(--amber)}
+#pxReport table.pt td,#pxHist table.pt td{font-family:var(--mono);font-size:11.5px;padding:5px 6px;white-space:nowrap}#pxReport table.pt td.pxaft{white-space:normal;min-width:220px}
+.pxtwo{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:14px;align-items:start}@media (max-width:1240px){.pxtwo{grid-template-columns:minmax(0,1fr)}}
+.pxaft{color:var(--muted);font-size:11px!important;font-family:var(--sans)!important;line-height:1.4}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body>
 <div class="top">
   <h1 class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#e0a63a"/><path d="M12 52h40" stroke="#1b1f1c" stroke-opacity=".35" stroke-width="3" stroke-linecap="round"/><path d="M12 44 L24 30 L33 38 L52 16" fill="none" stroke="#1b1f1c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="52" cy="16" r="6" fill="#1b1f1c"/></svg><span>Scan<b>Radar</b></span></h1>
-  <span class="tabs"><button class="tab on" data-view="scanner">Scanner</button><button class="tab" data-view="patterns">Patterns</button><button class="tab" data-view="desk">Desk</button><button class="tab" data-view="watch">Watch</button><button class="tab" data-view="trades">Trades</button><button class="tab" data-view="alarms" title="One column per setup; stocks stack under it as they fire">Alarms<span class="abadge" id="alarmsBadge" hidden></span></button><a class="tablink" href="inside-open.html" title="The 09:20 Inside open alarm, replayed minute by minute: every stock, its levels, the Telegram messages">Inside open</a></span>
+  <span class="tabs"><button class="tab on" data-view="scanner">Scanner</button><button class="tab" data-view="patterns">Patterns</button><button class="tab" data-view="desk">Desk</button><button class="tab" data-view="watch">Watch</button><button class="tab" data-view="trades">Trades</button><button class="tab" data-view="alarms" title="One column per setup; stocks stack under it as they fire">Alarms<span class="abadge" id="alarmsBadge" hidden></span></button><button class="tab" data-view="practice" title="Trade a stored session by hand on a clock that only moves forward: long or short, with a stop and a target, sized as on the Trades tab. Nothing is placed anywhere.">Practice</button><a class="tablink" href="inside-open.html" title="The 09:20 Inside open alarm, replayed minute by minute: every stock, its levels, the Telegram messages">Inside open</a></span>
   <span class="daypick" id="daypick"><button class="nav" id="dayPrev" title="Previous session">‹</button><button class="cur" id="dayBtn" title="Choose a session" aria-haspopup="listbox"><b id="dayLbl">—</b><small id="dayTag"></small></button><button class="nav" id="dayNext" title="Next session">›</button><div class="daymenu" id="dayMenu" hidden role="listbox"></div></span><select id="day" title="Session" aria-hidden="true" tabindex="-1"></select>
   <span class="clock mono" id="clock">--:--</span>
   <span class="st" id="status"><i class="dot"></i><span id="statusText">WAITING</span></span>
@@ -384,6 +444,25 @@ canvas.chart{cursor:zoom-in}.lightbox canvas.chart{cursor:crosshair}
   <div class="afold" id="afold"></div>
   <div class="empty" id="aempty"></div>
 </div>
+<div id="practiceView" hidden>
+  <div class="panel pxstart" id="pxStart"></div>
+  <div id="pxLive" hidden>
+    <div class="panel pxbar" id="pxBar"></div>
+    <div class="pxkpis" id="pxKpis"></div>
+    <div class="panel" id="pxReport" hidden></div>
+    <div class="pxgrid">
+      <div class="panel pxfeed">
+        <p class="eyebrow"><span>Alarms as they ring</span><span class="mono" id="pxFeedN"></span></p>
+        <div class="find"><input id="pxFind" list="pxSyms" placeholder="Any stock… type, Enter" autocomplete="off" spellcheck="false"><datalist id="pxSyms"></datalist></div>
+        <select id="pxFcol" title="Which alarms the list shows; “next alarm” follows it"></select>
+        <div class="pxlist" id="pxList"></div>
+      </div>
+      <div class="pxmid"><div class="panel pxmain" id="pxMain"></div><div class="panel" id="pxPos"></div></div>
+      <div class="panel" id="pxTicket"></div>
+    </div>
+  </div>
+  <div class="panel" id="pxHist" style="margin-top:12px"></div>
+</div>
 <div class="wdrawer" id="adrawer"><button class="close" id="aclose">Esc ✕</button><div id="abody"></div></div>
 <div class="wdrawer" id="tdrawer"><button class="close" id="tclose">Esc ✕</button><div id="tdbody"></div></div>
 <div class="lightbox" id="lightbox" hidden><div class="box sp" id="lightboxBody"><div class="ahd2"><div class="sym">Stock</div><button class="close" id="lbClose" title="Close (Esc)">Esc ✕</button></div></div></div>
@@ -421,7 +500,7 @@ $('theme').onclick = () => {
   const next = cur === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
   try{ localStorage.setItem('theme', next); }catch(e){}
-  if(S.view === 'patterns') renderPatternDetail(); else if(S.view === 'trades'){ if(S.tsel != null) renderTradeDrawer({full: true}); } else if(S.view === 'alarms'){ if(S.asel) renderAlarmPanel(); } else renderDetail();
+  if(S.view === 'patterns') renderPatternDetail(); else if(S.view === 'trades'){ if(S.tsel != null) renderTradeDrawer({full: true}); } else if(S.view === 'alarms'){ if(S.asel) renderAlarmPanel(); } else if(S.view === 'practice'){ if(PX.ses && PX.sym) pxRenderMain(true); } else renderDetail();
 };
 $('riskChip').onclick = () => { setView('trades'); openTradeSettings(); };   // S.risk = the server's max loss per trade (Trades settings)
 
@@ -514,7 +593,7 @@ const TFS = ['1m','3m','5m','15m','30m','60m','1D'];
 const TFMIN = {'1m':1,'3m':3,'5m':5,'15m':15,'30m':30,'60m':60};
 try{ const t = localStorage.getItem('tf'); if(TFS.includes(t)) S.tf = t; }catch(e){}
 const chartCache = {key:null, data:null, ref:null, delta:false};
-const curTf = () => (S.view === 'patterns' && S.tf === '1D') ? '5m' : S.tf;
+const curTf = () => ((S.view === 'patterns' || S.view === 'practice') && S.tf === '1D') ? '5m' : S.tf;
 const dailyCache = {sym:null, bars:null};
 let hoverIdx = null;
 const minIdx = c => hhmmToMin(c.ts.slice(11,16));
@@ -657,7 +736,7 @@ async function loadAndDraw(a){
       if(chartCache.prevKey !== pk){ const pl = await loadPrev(a.symbol, day, want); if(chartCache.tok !== tok) return; chartCache.prevList = pl; chartCache.prevKey = pk; chartCache.calc = null; }
     }
   }catch(e){ return; }
-  const stillCurrent = S.lbA ? S.lbA.symbol === a.symbol : S.view === 'patterns' ? (S.psel && S.psel.symbol === a.symbol) : S.view === 'watch' ? S.wsel === a.symbol : S.view === 'trades' ? !!(tradeSel() && tradeSel().symbol === a.symbol) : S.view === 'alarms' ? !!(alarmSel() && alarmSel().symbol === a.symbol) : S.selected === a.symbol;
+  const stillCurrent = S.lbA ? S.lbA.symbol === a.symbol : S.view === 'practice' ? PX.sym === a.symbol : S.view === 'patterns' ? (S.psel && S.psel.symbol === a.symbol) : S.view === 'watch' ? S.wsel === a.symbol : S.view === 'trades' ? !!(tradeSel() && tradeSel().symbol === a.symbol) : S.view === 'alarms' ? !!(alarmSel() && alarmSel().symbol === a.symbol) : S.selected === a.symbol;
   if(stillCurrent){ drawChart(a); if(S.lbA) fillStructureUI(); }
 }
 // Structure at the as-of minute from the chart's own calculation (5m bars, the previous session included).
@@ -749,6 +828,7 @@ function drawChart(a){
   }
   if(S.ov.al && a.markers){
     a.markers.filter(mk => mk.at && mk.at <= ser.at).forEach(mk => { const b = barAt(hhmmToMin(mk.at)); if(!b || b.i < v.a || b.i > v.b) return; const x = X(b.i) + slot / 2;
+      if(mk.kind === 'in'){ const y = Y(mk.px), lg = mk.side === 'long'; ctx.fillStyle = lg ? C('--bull') : C('--bear'); ctx.beginPath(); ctx.roundRect(x - 7, y - 7, 14, 14, 3); ctx.fill(); ctx.fillStyle = C('--bg'); ctx.fillText(lg ? 'B' : 'S', x - 3.5, y + 4); return; }
       if(mk.kind === 'desk'){ ctx.fillStyle = C('--accent'); ctx.beginPath(); ctx.arc(x, Y(b.h) - 14, 3.5, 0, Math.PI * 2); ctx.fill(); return; }
       if(mk.kind === 'exit'){ ctx.strokeStyle = C('--fg'); ctx.lineWidth = 1.5; ctx.strokeRect(x - 4, Y(mk.px != null ? mk.px : b.c) - 4, 8, 8); ctx.lineWidth = 1; return; }
       const longish = mk.side === 'long'; tri(x, longish ? Y(b.l) : Y(b.h), longish, mk.kind === 'alarm' ? 5 : 4, mk.kind === 'alarm' ? 9 : 7, mk.kind === 'break' ? C('--muted') : longish ? C('--bull') : C('--bear')); });
@@ -827,7 +907,7 @@ function renderAll(){
   $('clock').textContent = S.at || S.snap.ts.slice(11,16);
   renderCards(); renderAlerts(); renderFoot();
   if(!S.selected && S.snap.bulls[0]) S.selected = S.snap.bulls[0].symbol;
-  if(S.view === 'patterns') loadPatterns(); else if(S.view === 'desk') loadDesk(); else if(S.view === 'watch'){ loadWatch(); loadPatterns(); loadDesk(); } else if(S.view === 'trades'){ loadTrades(); loadPatterns(); } else if(S.view === 'alarms') loadAlarms(); else renderDetail();
+  if(S.view === 'patterns') loadPatterns(); else if(S.view === 'desk') loadDesk(); else if(S.view === 'watch'){ loadWatch(); loadPatterns(); loadDesk(); } else if(S.view === 'trades'){ loadTrades(); loadPatterns(); } else if(S.view === 'alarms') loadAlarms(); else if(S.view === 'practice'){ /* the practice tab renders on its own clock */ } else renderDetail();
   if(S.lbA) renderStockPanel();
 }
 function outcomeLabel(o){
@@ -951,7 +1031,7 @@ $('day').onchange = () => { const v = $('day').value; (v === todayIST() && S.liv
 $('at').oninput = () => enterReplay(S.day || todayIST(), minToHHMM(+$('at').value));
 $('live').onclick = goLive;
 document.addEventListener('keydown', e => {
-  if(e.target.closest('input,select,textarea') || (e.key!=='ArrowLeft' && e.key!=='ArrowRight')) return;
+  if(S.view === 'practice' || e.target.closest('input,select,textarea') || (e.key!=='ArrowLeft' && e.key!=='ArrowRight')) return;
   e.preventDefault();
   const step = (e.shiftKey ? 5 : 1) * (e.key==='ArrowLeft' ? -1 : 1);
   enterReplay(S.day || todayIST(), minToHHMM(hhmmToMin(S.at || '15:30') + step));
@@ -987,19 +1067,22 @@ function notifyFromLive(snap, alerts){
 }
 
 // ---------- Patterns tab ----------
-S.view = location.hash === '#patterns' ? 'patterns' : location.hash === '#desk' ? 'desk' : location.hash === '#watch' ? 'watch' : location.hash === '#trades' ? 'trades' : location.hash === '#alarms' ? 'alarms' : 'scanner';
+S.view = location.hash === '#patterns' ? 'patterns' : location.hash === '#desk' ? 'desk' : location.hash === '#watch' ? 'watch' : location.hash === '#trades' ? 'trades' : location.hash === '#alarms' ? 'alarms' : location.hash === '#practice' ? 'practice' : 'scanner';
 S.prows = []; S.pcounts = {}; S.ppending = false; S.psel = null; S.pquick = 'grade'; S.pstats = null; S.pseen = new Set(); S.pseeded = false;
 const PK = ScanPatterns;
 function setView(v){
   if(v !== 'trades' && S.tsel != null) closeTradeDrawer();
   if(v !== 'alarms' && S.asel) closeAlarmPanel();
-  S.view = v; location.hash = v === 'patterns' ? '#patterns' : v === 'desk' ? '#desk' : v === 'watch' ? '#watch' : v === 'trades' ? '#trades' : v === 'alarms' ? '#alarms' : '';
+  const was = S.view;
+  S.view = v; location.hash = v === 'patterns' ? '#patterns' : v === 'desk' ? '#desk' : v === 'watch' ? '#watch' : v === 'trades' ? '#trades' : v === 'alarms' ? '#alarms' : v === 'practice' ? '#practice' : '';
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === v));
-  $('scannerView').hidden = v !== 'scanner'; $('patternsView').hidden = v !== 'patterns'; $('deskView').hidden = v !== 'desk'; $('watchView').hidden = v !== 'watch'; $('tradesView').hidden = v !== 'trades'; $('alarmsView').hidden = v !== 'alarms';
+  $('scannerView').hidden = v !== 'scanner'; $('patternsView').hidden = v !== 'patterns'; $('deskView').hidden = v !== 'desk'; $('watchView').hidden = v !== 'watch'; $('tradesView').hidden = v !== 'trades'; $('alarmsView').hidden = v !== 'alarms'; $('practiceView').hidden = v !== 'practice';
+  if(was === 'practice' && v !== 'practice') pxLeave();
+  if(v === 'practice'){ pxEnter(); return; }
   if(v === 'patterns'){ loadPatterns(); loadPatternStats(); } else if(v === 'desk'){ loadDesk(); } else if(v === 'watch'){ loadWatch(); loadPatterns(); loadDesk(); } else if(v === 'trades'){ renderTrades(); loadTrades(); loadPatterns(); } else if(v === 'alarms'){ renderAlarms(); loadAlarms(); } else { renderDetail(); }
 }
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => setView(b.dataset.view));
-function panelEl(){ return S.lbA ? $('lightboxBody') : S.view === 'patterns' ? $('pdetail') : S.view === 'watch' ? $('wbody') : S.view === 'trades' ? $('tdrawer') : S.view === 'alarms' ? $('abody') : $('detail'); }
+function panelEl(){ return S.lbA ? $('lightboxBody') : S.view === 'practice' ? $('pxMain') : S.view === 'patterns' ? $('pdetail') : S.view === 'watch' ? $('wbody') : S.view === 'trades' ? $('tdrawer') : S.view === 'alarms' ? $('abody') : $('detail'); }
 
 S.screen = ''; S.screenSet = null; S.screenAt = ''; S.screens = [];
 try{ S.screen = localStorage.getItem('screen') || ''; }catch(e){}
@@ -1750,13 +1833,14 @@ function drawAlarmPanel(r, w){
 S.lbA = null; S.sp = null; S.hist = {};
 function openStockPanel(a){
   if(!a || !a.symbol) return;
+  if(S.view === 'practice'){ pxPause(); a = {symbol: a.symbol, px: {trade: a.trade, markers: a.markers}}; }
   S.lbA = {...a}; hoverIdx = null; S.cview = null; chartCache.calc = null;
   const lb = $('lightbox'); lb.hidden = false; $('lightboxBody').scrollTop = 0;
   renderStockPanel();
 }
 function closeChartBig(){
   if(!S.lbA) return; S.lbA = null; S.sp = null; $('lightbox').hidden = true; hoverIdx = null; S.cview = null; chartCache.calc = null;
-  if(S.view === 'patterns') renderPatternDetail(); else if(S.view === 'watch'){ if(S.wsel) renderWatchDrawer(); } else if(S.view === 'trades'){ if(S.tsel != null) renderTradeDrawer({full: true}); } else if(S.view === 'alarms'){ if(S.asel) renderAlarmPanel(); } else renderDetail();
+  if(S.view === 'patterns') renderPatternDetail(); else if(S.view === 'watch'){ if(S.wsel) renderWatchDrawer(); } else if(S.view === 'trades'){ if(S.tsel != null) renderTradeDrawer({full: true}); } else if(S.view === 'alarms'){ if(S.asel) renderAlarmPanel(); } else if(S.view === 'practice') pxRenderMain(true); else renderDetail();
 }
 $('lbClose').onclick = closeChartBig;
 $('lightbox').addEventListener('click', e => { if(e.target === $('lightbox')) closeChartBig(); });
@@ -1815,7 +1899,7 @@ function drawStockPanel(a, sp){
      <div class="when" id="spWhen">${fired ? `fired ${fired} · ` : ''}now ${esc(at)}${sector ? ' · ' + esc(sector) : ''}</div></div>
      <div class="px"><b>${fmt(px)}</b>${pct != null ? `<span class="${pct >= 0 ? 'up' : 'dn'}">${aPct(pct, 2)}</span>` : ''}</div><button class="close" id="lbClose" title="Close (Esc)">Esc ✕</button></div>
    <div class="atiles five">${tiles}<div class="atile"><div class="k">Structure · 5m swings</div><div id="spStruct"><div class="v mut">—</div></div></div></div>
-   <div class="amain"><div><div class="tfrow">${TFS.filter(t => !a.pattern || t !== '1D').map(t => `<button class="tf ${curTf() === t ? 'on' : ''}" data-tf="${t}">${t}</button>`).join('')}<span class="readout mono"></span></div>
+   <div class="amain"><div><div class="tfrow">${TFS.filter(t => !(a.pattern || a.px) || t !== '1D').map(t => `<button class="tf ${curTf() === t ? 'on' : ''}" data-tf="${t}">${t}</button>`).join('')}<span class="readout mono"></span></div>
      <canvas class="chart" width="1240" height="640"></canvas></div>
      <div class="aladder" id="spLadder"></div></div>
    ${row ? (row.source === 'pattern' && !row.ts ? '' : alarmTicket(row, px)) : ''}
@@ -1826,7 +1910,8 @@ function drawStockPanel(a, sp){
   const a2 = {...(w || {}), symbol: sym, minimal: !w};
   if(a.pattern) a2.pattern = a.pattern; if(a.trade) a2.trade = a.trade; if(a.ob) a2.ob = a.ob;
   if(row && row.timeline) a2.markers = alarmMarkers(row);
-  if(row && row.stop != null && !a.trade && !a.pattern){ const mid = AK.midLevel(row, w); a2.levels_extra = [['STOP', row.stop], ['TGT', row.target]].concat(mid != null ? [['PD MID', mid]] : []); }
+  if(a.px){ if(a.px.trade) a2.trade = a.px.trade; if(a.px.markers) a2.markers = a.px.markers; }
+  if(row && row.stop != null && !a.trade && !a.pattern && !(a.px && a.px.trade)){ const mid = AK.midLevel(row, w); a2.levels_extra = [['STOP', row.stop], ['TGT', row.target]].concat(mid != null ? [['PD MID', mid]] : []); }
   S.lbA = Object.assign(S.lbA || {}, {symbol: sym, _row: row, _w: w, _rows: rows, _a: a2});
   wireChart(a2).then(() => { const el = $('spRange'); if(el && S.lbA && S.lbA.symbol === sym) el.innerHTML = aRangeHtml(alarmRange(sym, px)); fillStructureUI(); });
   $('spScanner').onclick = () => { S.selected = sym; closeChartBig(); setView('scanner'); if(!S.following) enterReplay(S.day || todayIST(), fired || at); else renderAll(); };
@@ -1857,6 +1942,488 @@ function fillStructureUI(){
   $('spStory').innerHTML = tl.map(e => `<li class="${esc(e.kind)}${e.kind === 'alarm' ? (e.side === 'long' ? ' l' : ' s') : ''}${mine(e) ? ' me' : ''}"><span class="tm">${esc(e.at)}</span><span>${esc(e.text)}</span></li>`).join('') || '<li><span class="tm"></span><span class="mut">nothing yet</span></li>';
 }
 
+// ---------- Practice tab: a stored session traded by hand on a clock that only moves forward ----------
+// Pure logic lives in practice.js (ScanPractice); this block renders and wires. Nothing here places an order.
+// While the tab is shown the dashboard's as-of minute IS the practice clock, so the one chart renderer cuts there.
+const PH = ScanPractice;
+const PX = {ses: null, sym: null, a: null, bars: {}, refs: {}, feed: [], cols: [], feedDay: null, feedErr: false, feedErrs: 0, feedPending: false, feedStuck: false, feedPolls: 0, feedTimer: null, playing: false, speed: 1, timer: null,
+            side: 'long', stop: null, target: null, from: null, hist: [], server: null, unsent: [], sent: [], histState: 'loading', sending: false, sendErr: '', loaded: false, fcol: 'alarms', note: null, err: '', sig: {}, own: false};
+const pxT = () => PX.ses ? (PX.ses.done ? PX.ses.flatM : PX.ses.t) : 0;                 // the minute on the screen
+const pxAt = () => minToHHMM(pxT());
+const px2 = n => Math.round(n * 100) / 100;
+const pxR = r => r == null ? '—' : sg(r, 2) + 'R';
+const pxInr = n => (n > 0 ? '+' : '') + TK.inr(n);
+const pxDayText = d => { const p = dayParts(d); return `${p.dow} ${p.dm} ${p.y}`; };
+const pxIsBreak = r => String(r.col || '').endsWith('_brk');
+const pxOpenIn = sym => PX.ses ? PX.ses.trades.find(t => t.sym === sym && t.exit == null) : null;
+const pxHow = t => t.reason === 'target' ? 'target' : t.reason === 'stop' ? (t.net > 0 ? 'stop, in profit' : 'stop') : t.reason === 'flat' ? 'flat at ' + minToHHMM(t.exitM) : 'closed by hand';
+const pxSide = t => `<span class="side ${t.side === 'long' ? 'L' : 'S'}">${t.side === 'long' ? 'L' : 'S'}</span>`;
+const pxNum = id => { const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? px2(v) : null; };
+const pxTwoDays = () => { if(S.cdays < 2){ S.cdays = 2; S.cview = null; chartCache.calc = null; } };      // yesterday on the chart: at the open there is nothing else to read
+
+// A session in progress lives in this browser (practice.current). The record of finished sessions lives on the server
+// (GET / POST /api/practice/sessions), the same in every browser; a finished session waits in practice.unsent until the
+// server has taken it, so one is never lost to a dropped connection.
+function pxLoadStore(){
+  try{ const cur = JSON.parse(localStorage.getItem('practice.current') || 'null'); if(cur && cur.day && Array.isArray(cur.trades) && !cur.done){ PX.sym = cur.sym || null; PX.from = cur.from || null; delete cur.sym; delete cur.from; PX.ses = cur; } }catch(e){}
+  try{ const u = JSON.parse(localStorage.getItem('practice.unsent') || '[]'); PX.unsent = Array.isArray(u) ? u.filter(x => x && x.id && Array.isArray(x.trades)) : []; }catch(e){ PX.unsent = []; }
+  PX.hist = PH.history(PX.server, PX.unsent);
+}
+function pxSave(){
+  try{ if(PX.ses && !PX.ses.done) localStorage.setItem('practice.current', JSON.stringify({...PX.ses, sym: PX.sym, from: PX.from})); else localStorage.removeItem('practice.current'); }catch(e){}
+}
+function pxSaveUnsent(){ try{ if(PX.unsent.length) localStorage.setItem('practice.unsent', JSON.stringify(PX.unsent)); else localStorage.removeItem('practice.unsent'); }catch(e){} }
+const pxPlayed = () => { const n = {}; PX.hist.forEach(h => { n[h.day] = (n[h.day] || 0) + 1; }); return n; };
+const pxDayOpt = (d, played) => pxDayText(d) + (played[d] ? ` · practised ${played[d]}×` : '');
+function pxHistChanged(){
+  PX.hist = PH.history(PX.server, PX.unsent);
+  if(S.view !== 'practice') return;
+  pxRenderHist();
+  const sel = $('pxDaySel'); if(sel && !PX.ses){ const played = pxPlayed(); [...sel.options].forEach(o => { o.textContent = pxDayOpt(o.value, played); }); }      // the labels only: his pick stays
+}
+async function pxLoadHist(){
+  if(PX.histBusy) return; PX.histBusy = true;
+  try{ const res = await api('/api/practice/sessions'), list = Array.isArray(res.sessions) ? res.sessions : [], have = new Set(list.map(x => x.id));
+    PX.server = PX.sent.filter(x => !have.has(x.id)).concat(list); PX.histState = 'ok'; }      // a session sent while this list was on its way is kept
+  catch(e){ PX.histState = 'error'; }
+  PX.histBusy = false; pxHistChanged();
+  if(PX.histState === 'ok') pxSendUnsent();
+}
+// Send what the server has not taken yet, the oldest first. A session it refuses stays in this browser and is shown as such.
+async function pxSendUnsent(){
+  if(PX.sending || !PX.unsent.length) return; PX.sending = true; PX.sendErr = '';
+  const tried = new Set(); let down = false;
+  for(let rec; !down && (rec = PX.unsent.slice().reverse().find(u => !tried.has(u.id))); ){      // found afresh each round: a session finished meanwhile goes too
+    tried.add(rec.id); let ok = false;
+    try{ const res = await fetch('/api/practice/sessions', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(PH.record(rec))});
+      ok = res.ok; if(!ok){ const j = await res.json().catch(() => ({})); PX.sendErr = typeof j.detail === 'string' ? j.detail : 'the server answered ' + res.status; down = res.status >= 500; } }
+    catch(e){ PX.sendErr = 'no answer from the server'; down = true; }                          // the others would fail the same way
+    if(ok){ const kept = PH.record(rec); PX.sent.push(kept); PX.unsent = PX.unsent.filter(u => u.id !== rec.id); PX.server = [kept].concat((PX.server || []).filter(x => x.id !== rec.id)); pxSaveUnsent(); }
+  }
+  PX.sending = false; pxHistChanged();
+}
+// Sessions that are over: every stored day before today, and today once the market has closed.
+function pxDays(){ const today = todayIST(), now = new Date().toLocaleTimeString('en-GB', {timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit'}); return (S.days || []).filter(d => d < today || (d === today && now > '15:35')); }
+
+function pxEnter(){
+  if(!PX.loaded){ PX.loaded = true; pxLoadStore(); pxLoadHist(); }
+  else if(PX.histState === 'error') pxLoadHist(); else pxSendUnsent();
+  document.body.classList.add('px-on');
+  if(PX.ses){ pxTwoDays(); pxClock(); if(PX.feedDay !== PX.ses.day || PX.feedPending || PX.feedErr) pxLoadFeed(); pxNeedBars(); }
+  renderPractice();
+}
+function pxLeave(){
+  pxPause(); document.body.classList.remove('px-on');
+  if(PX.ses) enterReplay(PX.ses.day, pxAt());                 // the other tabs open on the practice minute
+}
+function pxClock(){
+  const ses = PX.ses; if(!ses) return;
+  const dayChanged = S.day !== ses.day;
+  S.following = false; S.userReplay = true; S.atAuto = false; S.day = ses.day; setAt(pxAt());
+  $('day').value = ses.day; setStatus(ses.done ? 'PRACTICE · REVIEW' : 'PRACTICE', 'replay'); document.body.classList.add('px-on');
+  if(dayChanged) loadAlerts();
+}
+function pxReset(){ clearTimeout(PX.feedTimer); Object.assign(PX, {bars: {}, refs: {}, feed: [], cols: [], feedDay: null, feedErr: false, feedErrs: 0, feedPending: false, feedStuck: false, feedPolls: 0, feedTimer: null, sym: null, a: null, from: null, stop: null, target: null, mStop: null, side: 'long', note: null, err: '', fcol: 'alarms', sig: {}}); }
+function pxStart(day){
+  pxPause();
+  const st = {...S.tsettings};
+  PX.ses = {id: Date.now().toString(36), day, t: 0, flatM: hhmmToMin(st.flat_by || '15:20'), settings: st, costPct: PH.COST_PCT, trades: [], done: false, startedAt: new Date().toISOString()};
+  pxReset();
+  pxTwoDays(); pxClock(); pxSave(); renderPractice(); pxLoadFeed();
+}
+function pxReview(id){
+  const h = PX.hist.find(x => x.id === id); if(!h) return; pxPause();
+  const flatM = hhmmToMin((h.settings && h.settings.flat_by) || '15:20');
+  PX.ses = {...h, t: flatM, flatM, done: true, review: true};
+  pxReset(); PX.sym = (h.trades[0] || {}).sym || null;
+  pxTwoDays(); pxClock(); renderPractice(); pxLoadFeed(); pxNeedBars(); window.scrollTo({top: 0});
+}
+function pxCloseSession(){
+  pxPause(); const day = PX.ses ? PX.ses.day : S.day; PX.ses = null; pxReset();
+  pxSave(); renderPractice(); enterReplay(day || S.days[0], '15:30', true);
+}
+// The day's alarms as the Alarms board lists them. Only what a trader had at the minute is kept: no outcome, no timeline.
+async function pxLoadFeed(){
+  const ses = PX.ses; if(!ses) return; const day = ses.day; clearTimeout(PX.feedTimer);
+  const again = ms => { clearTimeout(PX.feedTimer); PX.feedTimer = setTimeout(() => { if(PX.ses && PX.ses.day === day && S.view === 'practice') pxLoadFeed(); }, ms); };
+  try{
+    const res = await api(`/api/alarms?day=${day}&at=15:30`);
+    if(!PX.ses || PX.ses.day !== day) return;
+    PX.feed = (res.rows || []).map(r => ({ref: r.ref, col: r.col, setup: r.setup, at: AK.fmtTime(r.ts), symbol: r.symbol, side: r.side, price: r.price, stop: r.stop, target: r.target, star: !!r.star, rank: r.rank, odds: r.odds || null}))
+      .sort((x, y) => x.at < y.at ? -1 : x.at > y.at ? 1 : (x.rank == null ? 99 : x.rank) - (y.rank == null ? 99 : y.rank));
+    PX.cols = (res.columns || []).map(c => ({key: c.key, name: c.name})); PX.feedDay = day; PX.feedErr = false; PX.feedErrs = 0;
+    // "pending" = the server is still preparing this day (the replay alarms, then the pattern and trade rows): the list shows
+    // what is ready and asks again every 20 s, for 20 minutes at most.
+    PX.feedPending = !!res.pending; PX.feedStuck = PX.feedPending && ++PX.feedPolls >= 60;
+    if(PX.feedPending && !PX.feedStuck) again(20000);
+  }catch(e){ if(!PX.ses || PX.ses.day !== day) return; PX.feedDay = day; PX.feedErr = true; if(++PX.feedErrs <= 5) again(15000); }
+  if(S.view === 'practice'){ pxRenderFeed(true); pxUpdMain(); }
+}
+// Candles of the stocks he holds (after a reload) and of every traded stock (a review).
+async function pxNeedBars(all){
+  const ses = PX.ses; if(!ses) return; const day = ses.day;
+  const syms = [...new Set(ses.trades.filter(t => all || t.exit == null || ses.done).map(t => t.sym))].filter(s => !PX.bars[s]);
+  await Promise.all(syms.map(async s => { try{ const r = await api(`/api/candles/${s}?day=${day}`); if(PX.ses && PX.ses.day === day){ PX.bars[s] = PH.bars(r.candles); PX.refs[s] = r.ref || {}; } }catch(e){} }));
+  if(syms.length && PX.ses && PX.ses.day === day && S.view === 'practice'){ pxUpdKpis(); pxUpdPos(); }
+}
+const pxBarsReady = () => PX.ses.trades.every(t => t.exit != null || PX.bars[t.sym]);
+
+// ----- the clock -----
+function pxAdvance(n){
+  const ses = PX.ses; if(!ses || ses.done || !(n > 0)) return;
+  if(!pxBarsReady()){ pxNeedBars(); return; }
+  let ev = [];
+  for(let i = 0; i < n && !ses.done && !ev.length; i++) ev = PH.advance(ses, PX.bars, ses.t + 1);     // a jump stops at the first exit, as play does
+  setAt(pxAt());
+  if(ev.length){ pxNote(ev); pxPause(); }                     // an exit stops the clock so it is seen
+  if(ses.done){ pxFinish(); return; }
+  pxSave();
+  if(ev.length){ if(ev.some(e => e.sym === PX.sym)){ PX.stop = PX.target = null; pxPrefill(); } pxRenderTicket(false); pxRenderPos(); }
+  pxTick();
+}
+function pxPlay(){ if(!PX.ses || PX.ses.done || PX.playing) return; PX.playing = true; PX.note = null; pxLoop(); pxUpdBar(); }
+function pxPause(){ const was = PX.playing; PX.playing = false; clearTimeout(PX.timer); PX.timer = null; if(was && S.view === 'practice') pxUpdBar(); }
+function pxLoop(){ clearTimeout(PX.timer); PX.timer = setTimeout(() => { if(!PX.playing) return; pxAdvance(1); if(PX.playing) pxLoop(); }, 1000 / PX.speed); }
+const pxInFilter = r => { const f = PX.fcol; return f === 'all' || (f === 'alarms' ? !pxIsBreak(r) : f === 'star' ? r.star : r.col === f); };
+function pxNextAlarm(){
+  const ses = PX.ses; if(!ses || ses.done) return; const at = pxAt();
+  const nx = PX.feed.find(r => r.at > at && pxInFilter(r));
+  if(!nx || hhmmToMin(nx.at) >= ses.flatM){ PX.note = {text: 'no more alarms in this list before flat-by', cls: ''}; pxUpdBar(); return; }
+  pxAdvance(hhmmToMin(nx.at) - ses.t);
+}
+function pxNote(ev){
+  const ses = PX.ses, tr = ses.trades.find(t => t.id === ev[ev.length - 1].id); if(!tr) return;
+  PX.note = {text: `${minToHHMM(tr.exitM)} · ${tr.sym} ${pxHow(tr)} at ${fmt(tr.exit)} · ${pxInr(tr.net)} (${pxR(tr.r)})${ev.length > 1 ? ` · and ${ev.length - 1} more` : ''}`, cls: tr.net >= 0 ? 'win' : 'loss'};
+}
+// The session ends at flat-by, or by hand: then whatever is open is closed at the price on the screen.
+async function pxFinish(){
+  const ses = PX.ses; if(!ses || PX.finishing) return; pxPause();
+  PX.finishing = true; try{ await pxNeedBars(true); }finally{ PX.finishing = false; }      // every traded stock's day: an open trade needs its price, a closed one what came after
+  if(PX.ses !== ses) return;
+  const miss = ses.trades.find(t => t.exit == null && !PX.bars[t.sym]);
+  if(miss){ PX.note = {text: `the prices of ${miss.sym} did not load: try again`, cls: 'loss'}; pxUpdBar(); return; }
+  if(!ses.done){ ses.trades.forEach(tr => { if(tr.exit != null) return; const px = PH.priceAt(PX.bars[tr.sym], ses.t); PH.close(tr, px == null ? tr.entry : px, ses.t, 'manual', ses.costPct); }); ses.endM = ses.t; ses.done = true; }
+  else if(ses.endM == null) ses.endM = ses.flatM;
+  ses.endedAt = new Date().toISOString();
+  ses.trades.forEach(tr => { tr.after = PH.after(tr, PX.bars[tr.sym], ses.flatM); });
+  const rec = PH.record(ses);
+  PX.unsent = [rec].concat(PX.unsent.filter(u => u.id !== rec.id)); pxSaveUnsent(); PX.hist = PH.history(PX.server, PX.unsent);      // kept in this browser first, then sent
+  pxSave(); pxClock(); renderPractice(); window.scrollTo({top: 0});
+  pxSendUnsent();
+}
+
+// ----- levels and the ticket's plan -----
+function pxLevels(sym){
+  sym = sym || PX.sym; const B = sym && PX.bars[sym]; if(!B || !PX.ses) return null;
+  const L = PH.levelsAt(B, pxT()), ref = PX.refs[sym] || {}, sn = sym === PX.sym && chartCache.key === sym + '|' + PX.ses.day ? structureNow() : null;
+  return {...L, pdh: +ref.prev_high || null, pdl: +ref.prev_low || null, pc: +ref.prev_close || null, swH: sn && sn.st ? sn.st.upLevel : null, swL: sn && sn.st ? sn.st.dnLevel : null};
+}
+// A first plan for the ticket: the picked alarm's own levels when they are on the right sides of the price, else the
+// day's extreme as the stop and twice that distance as the target.
+function pxPrefill(){
+  PX.own = false;
+  const L = pxLevels(); if(!L || L.px == null) return;
+  const row = PX.from && PX.from.symbol === PX.sym && PX.from.side === PX.side ? PX.from : null, long = PX.side === 'long', px = L.px;
+  const okS = v => v != null && (long ? v < px : v > px), okT = v => v != null && (long ? v > px : v < px);
+  const own = row && okS(row.stop);
+  let stop = own ? row.stop : (long ? L.lo : L.hi);
+  if(!okS(stop) || (!own && Math.abs(px - stop) < px * 0.0025)) stop = px * (long ? 0.995 : 1.005);
+  PX.stop = px2(stop); PX.target = px2(row && okT(row.target) ? row.target : px + (px - PX.stop) * 2);
+}
+// Until he sets a level himself the plan follows the price (the stop at the day's extreme, the target at 2R); a level
+// he typed or picked stays where he put it.
+function pxFollow(){
+  const ses = PX.ses; if(!ses || ses.done || PX.own || !PX.sym || pxOpenIn(PX.sym) || !$('pxGo')) return;
+  const el = document.activeElement; if(el && (el.id === 'pxStop' || el.id === 'pxTgt')) return;
+  pxPrefill(); $('pxStop').value = PX.stop == null ? '' : PX.stop; $('pxTgt').value = PX.target == null ? '' : PX.target;
+}
+function pxChipList(kind, side, L){        // named levels on the side of the price where a stop (or a target) may sit
+  if(!L || L.px == null) return [];
+  const long = side === 'long', px = L.px, below = kind === 'stop' ? long : !long;
+  const c = kind === 'stop'
+    ? [[long ? 'day low' : 'day high', long ? L.lo : L.hi], ['VWAP', L.vwap], [long ? 'PDL' : 'PDH', long ? L.pdl : L.pdh], [long ? 'swing low' : 'swing high', long ? L.swL : L.swH], ['0.5 %', px * (long ? 0.995 : 1.005)], ['1 %', px * (long ? 0.99 : 1.01)]]
+    : [[long ? 'day high' : 'day low', long ? L.hi : L.lo], [long ? 'PDH' : 'PDL', long ? L.pdh : L.pdl], [long ? 'swing high' : 'swing low', long ? L.swH : L.swL], ['VWAP', L.vwap], ['prev close', L.pc]];
+  return c.filter(([n, v]) => v != null && isFinite(v) && (below ? v < px - 1e-9 : v > px + 1e-9)).map(([n, v]) => [n, px2(v)]);
+}
+function pxChips(id, list, rs){
+  const el = $(id); if(!el) return;
+  // the R picks first: when a row has more chips than fit in its two lines, it is a named level that drops off the end
+  const html = (rs || []).map(r => `<button data-r="${r}" title="${r} times the distance to the stop">${r}R</button>`).join('') + list.map(([n, v]) => `<button data-v="${v}" title="${fmt(v)}">${esc(n)}</button>`).join('');
+  if(el._h !== html){ el._h = html; el.innerHTML = html; }
+}
+
+// ----- rendering -----
+function renderPractice(){
+  const ses = PX.ses; $('pxStart').hidden = !!ses; $('pxLive').hidden = !ses;
+  if(!ses){ pxRenderStart(); pxRenderHist(); return; }
+  PX.sig = {};
+  $('pxSyms').innerHTML = Object.keys(S.sectorsOf).sort().map(s => `<option value="${esc(s)}">`).join('');
+  pxRenderBar(); pxUpdKpis(); pxRenderReport(); pxRenderFeed(true); pxRenderMain(true); pxRenderTicket(true); pxRenderPos(); pxRenderHist();
+}
+function pxTick(){ pxUpdBar(); pxUpdKpis(); pxRenderFeed(false); pxFollow(); pxUpdMain(); pxUpdTicket(); pxUpdPos(); }
+function pxRenderStart(){
+  const days = pxDays(), st = S.tsettings, played = pxPlayed();
+  $('pxStart').innerHTML = `<p class="eyebrow"><span>Practice · a real past session, traded by hand</span></p>
+    <h2>Sharpen the entry, the stop and the exit on days that really happened</h2>
+    <p>Pick a session. The clock starts at <b>09:15</b> and only moves forward: the chart, the alarms and the prices stop at the practice minute, as on that morning. <b>Buy or sell</b> any F&amp;O stock at the price on the screen, with a stop and a target. A trade ends at its stop, at its target, when you close it, or at flat-by. At the end you get a card: long against short, R per trade, and what the day did after each exit.</p>
+    <div class="go"><button class="primary" id="pxRandom" ${days.length ? '' : 'disabled'}>▶ Start on a random session</button><span class="mut">or</span><select id="pxDaySel">${days.map(x => `<option value="${x}">${esc(pxDayOpt(x, played))}</option>`).join('')}</select><button id="pxGoDay" ${days.length ? '' : 'disabled'}>Start this session</button></div>
+    <div class="rules"><span>${days.length} stored sessions</span><span>max loss ${TK.inr(st.max_loss)} a trade</span><span>day loss ${TK.inr(st.day_loss)}</span><span>${st.max_trades} trades a day</span><span>capital ${TK.inr(st.capital)}</span><span>flat by ${esc(st.flat_by)}</span><span>costs 0.10 %</span><span>nothing is placed anywhere</span></div>
+    <p class="mut" style="font-size:11.5px;margin:10px 0 0">A session opened for the first time needs a few minutes on the server before its alarms show; the chart and the ticket work at once.</p>`;
+}
+function pxRenderBar(){            // built once per session; pxUpdBar keeps it current, so a click is never lost to a redraw
+  const ses = PX.ses, d = $('pxBar'); if(!ses || !d) return;
+  d.innerHTML = `<span class="day"><b>${ses.review ? 'REVIEW' : ses.done ? 'SESSION OVER' : 'PRACTICE'}</b>${esc(pxDayText(ses.day))}</span><span class="clk" id="pxClk"></span>
+    ${ses.done ? '' : `<span class="tr"><button class="primary play" id="pxPlay"></button>${[1, 2, 4, 8].map(x => `<button data-speed="${x}" title="${x} market minute${x > 1 ? 's' : ''} a second">${x}×</button>`).join('')}</span><span class="sep"></span>
+    <span class="tr"><button data-step="1" title="One minute (→)">+1 min</button><button data-step="5" title="Five minutes (Shift →)">+5</button><button data-step="15" title="Fifteen minutes">+15</button><button id="pxNext" title="Jump to the minute the next alarm of the list rings">next alarm ⏭</button></span>`}
+    <span class="note" id="pxNote" hidden></span>
+    <button class="end" id="pxEnd">${ses.done ? 'Close' : 'End session'}</button>
+    <div class="pxtrack"><div class="ln"><i id="pxFill"></i></div>${['10:00', '11:00', '12:00', '13:00', '14:00', '15:00'].map(t => `<span style="left:${Math.min(100, hhmmToMin(t) / ses.flatM * 100)}%">${t}</span>`).join('')}</div>`;
+  pxUpdBar();
+}
+function pxUpdBar(){
+  const ses = PX.ses; if(!ses || !$('pxClk')) return;
+  $('pxClk').textContent = pxAt(); $('pxFill').style.width = (pxT() / ses.flatM * 100) + '%';
+  const p = $('pxPlay'); if(p){ p.textContent = PX.playing ? '❚❚ Pause' : '▶ Play'; $('pxBar').querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', +b.dataset.speed === PX.speed)); }
+  const n = $('pxNote'); n.hidden = !PX.note; if(PX.note){ n.textContent = PX.note.text; n.className = 'note ' + PX.note.cls; }
+}
+function pxUpdKpis(){
+  const ses = PX.ses; if(!ses) return;
+  $('pxKpis').hidden = !!ses.done; if(ses.done) return;
+  const led = PH.ledger(ses.trades, ses.settings), st = ses.settings;
+  const openPnl = ses.trades.filter(t => t.exit == null).reduce((s, t) => s + PH.mark(t, PH.priceAt(PX.bars[t.sym], ses.t)).gross, 0), total = led.realised + openPnl;
+  const used = led.committed + led.realised_losses, pct = Math.max(0, Math.min(100, Math.round(used / st.day_loss * 100)));
+  const k = [['P&L so far', pxInr(total), `${pxInr(led.realised)} closed, after costs · ${pxInr(openPnl)} open`, total >= 0 ? 'up' : 'dn', null],
+    ['Trades', `${led.taken} / ${st.max_trades}`, `day gate ${led.gate_state}`, led.gate_state === 'CLOSED' ? 'dn' : '', null],
+    ['Day risk', `${TK.inr(used)} / ${TK.inr(st.day_loss)}`, `${TK.inr(led.room_inr)} of room`, pct >= 100 ? 'dn' : pct >= 80 ? 'am' : '', pct],
+    ['Per trade', TK.inr(st.max_loss), `max loss · capital ${TK.inr(st.capital)} · flat by ${esc(st.flat_by)}`, '', null]];
+  $('pxKpis').innerHTML = k.map(([l, n, sub, cls, m]) => `<div class="kpi"><div class="l">${l}</div><div class="n ${cls}">${n}</div>${m != null ? `<div class="meter ${cls}"><i style="width:${m}%"></i></div>` : ''}<div class="sub">${sub}</div></div>`).join('');
+}
+function pxRenderFeed(force){
+  const ses = PX.ses; if(!ses) return;
+  const at = pxAt(), rung = PX.feed.filter(r => r.at <= at), rows = rung.filter(pxInFilter).sort((x, y) => x.at < y.at ? 1 : x.at > y.at ? -1 : (x.rank == null ? 99 : x.rank) - (y.rank == null ? 99 : y.rank));
+  const sig = [PX.fcol, rows.length, rung.length, PX.sym, PX.from && PX.from.ref, PX.feedDay, PX.feedErr, PX.feedPending, PX.feedStuck].join('|');
+  if(!force && PX.sig.feed === sig) return;
+  const fresh = PX.sig.feedN != null && rows.length > PX.sig.feedN ? rows.length - PX.sig.feedN : 0; PX.sig.feed = sig; PX.sig.feedN = rows.length;
+  const have = new Set(rung.map(r => r.col));
+  const opts = [['alarms', 'alarms (no break notes)'], ['all', 'everything, break notes too'], ['star', '★ starred only']].concat(PX.cols.filter(c => have.has(c.key)).map(c => [c.key, c.name]));
+  if(!opts.some(o => o[0] === PX.fcol)) PX.fcol = 'alarms';
+  $('pxFcol').innerHTML = opts.map(([k, n]) => `<option value="${esc(k)}" ${k === PX.fcol ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  const ready = PX.feedDay === ses.day;
+  const wait = !ready || !PX.feedPending ? '' : PX.feedStuck ? '<div class="pxwait">The server has not finished preparing this session’s alarms. The list shows what is ready so far; open the session again later for the rest.</div>'
+    : '<div class="pxwait">The server is preparing this session’s alarms: it does that the first time a session is opened, and it takes a few minutes. They show here when they are ready. The chart and the ticket work meanwhile.</div>';
+  $('pxFeedN').textContent = !ready ? 'loading…' : PX.feedPending && !PX.feedStuck ? 'preparing…' : String(rows.length);
+  $('pxList').innerHTML = wait + rows.slice(0, 300).map((r, i) => { const brk = pxIsBreak(r), lg = r.side === 'long';
+    return `<div class="pxrow ${brk ? 'brk' : lg ? 'lg' : 'sh'}${PX.from && PX.from.ref === r.ref ? ' sel' : ''}${i < fresh ? ' new' : ''}" data-ref="${esc(r.ref)}"><span class="tm">${esc(r.at)}</span><span class="sy">${r.star ? '<span class="astar">★</span>' : ''}${esc(r.symbol)}${brk ? '' : ' ' + pxSide(r)}</span><span class="pp">${fmt(r.price)}</span><span class="pxs">${esc(r.setup)}${r.odds && !brk ? ' · replays ' + esc(TK.oddsPair(r.odds)) : ''}</span></div>`; }).join('')
+    || (wait ? '' : `<div class="mut" style="padding:14px 6px;font-size:12px;line-height:1.55">${PX.feedErr ? 'The alarms of this day did not load. Search a stock above.' : !ready ? 'loading the alarms of the day…' : ses.done ? 'No alarm under this filter.' : pxT() < 5 ? 'Nothing has rung yet: the first alarms come at 09:20. Press play, or search a stock above.' : 'Nothing under this filter yet.'}</div>`);
+}
+function pxChartA(){               // the object the chart renderer reads, kept as ONE object so the chart's own handlers see every change
+  const a = PX.a, ses = PX.ses; if(!a || !ses) return;
+  const sym = a.symbol, at = pxAt(), mine = ses.trades.filter(t => t.sym === sym), open = mine.find(t => t.exit == null);
+  const mk = PX.feed.filter(r => r.symbol === sym && r.at <= at).map(r => ({at: r.at, kind: pxIsBreak(r) ? 'break' : 'alarm', side: r.side}));
+  mine.forEach(t => { if(t.exit == null) return; mk.push({at: minToHHMM(t.entryM), kind: 'in', side: t.side, px: t.entry}); mk.push({at: minToHHMM(t.reason === 'manual' ? t.exitM : Math.max(t.exitM - 1, t.entryM)), kind: 'exit', px: t.exit}); });
+  a.markers = mk; delete a.trade; delete a.levels_extra;
+  if(open) a.trade = {entry: open.entry, stop: open.stop, target: open.target, ts: ses.day + 'T' + minToHHMM(open.entryM), side: open.side};
+  else if(!ses.done && PX.stop != null) a.levels_extra = [['STOP', PX.stop]].concat(PX.target != null ? [['TGT', PX.target]] : []);
+}
+function pxRenderMain(build){
+  const d = $('pxMain'), ses = PX.ses; if(!d || !ses) return;
+  if(!PX.sym){ PX.a = null; d.innerHTML = `<div class="pxpick">${ses.done ? 'Click a trade in the card above to see it on the chart.' : 'Pick a stock to trade: an alarm from the list as it rings, or type any F&amp;O stock in the search box.<br>The chart stops at the practice clock. <b>Space</b> plays and pauses, <b>→</b> moves one minute.'}</div>`; return; }
+  if(build || !PX.a || PX.a.symbol !== PX.sym || !d.querySelector('canvas.chart')){
+    const sym = PX.sym, day = ses.day;
+    PX.a = {symbol: sym, minimal: true}; pxChartA();
+    d.innerHTML = `<div class="pxhead"><div><span class="sym">${esc(sym)}</span><span class="sec">${esc(S.sectorsOf[sym] || '')}</span></div><div class="now"><b id="pxPx">—</b><span id="pxPct"></span></div></div>
+      <div class="tfrow">${TFS.filter(t => t !== '1D').map(t => `<button class="tf ${curTf() === t ? 'on' : ''}" data-tf="${t}">${t}</button>`).join('')}<span class="readout mono"></span></div>
+      <canvas class="chart" width="900" height="540"></canvas>`;
+    wireChart(PX.a).then(() => { if(PX.sym !== sym || !PX.ses || PX.ses.day !== day) return;
+      if(chartCache.key === sym + '|' + day && chartCache.data){ PX.bars[sym] = PH.bars(chartCache.data); PX.refs[sym] = chartCache.ref || {}; }
+      if(PX.stop == null && !pxOpenIn(sym) && !PX.ses.done) pxPrefill();
+      pxUpdMain(); pxRenderTicket(true); pxUpdKpis(); pxUpdPos(); });
+    return;
+  }
+  pxUpdMain();
+}
+function pxUpdMain(){
+  const ses = PX.ses; if(!ses || !PX.a || !PX.sym) return;
+  const L = pxLevels(), p = L && L.px != null && L.pc ? (L.px / L.pc - 1) * 100 : null;
+  if($('pxPx')) $('pxPx').textContent = L && L.px != null ? fmt(L.px) : '—';
+  if($('pxPct')){ $('pxPct').textContent = p == null ? '' : sg(p) + ' %'; $('pxPct').className = p == null ? '' : p >= 0 ? 'up' : 'dn'; }
+  pxChartA();
+  if(!S.lbA && $('pxMain').querySelector('canvas.chart') && chartCache.key === PX.sym + '|' + ses.day) drawChart(PX.a);
+}
+function pxRenderTicket(build){
+  const d = $('pxTicket'), ses = PX.ses; if(!d || !ses) return;
+  const sym = PX.sym, open = sym && pxOpenIn(sym), mode = ses.done ? 'done' : !sym ? 'none' : open ? 'open:' + open.id : 'new', sig = [sym, mode, PX.side].join('|');
+  if(build || PX.sig.tk !== sig){
+    PX.sig.tk = sig;
+    if(mode === 'done'){ d.innerHTML = `<p class="eyebrow"><span>Session over</span></p><div class="mut" style="font-size:12px;line-height:1.55">The card above has every trade. Click one to see it on the chart: the day is shown to ${esc(ses.settings.flat_by)} now, your entries as B / S tiles and your exits as squares.</div>`; return; }
+    if(mode === 'none'){ d.innerHTML = `<p class="eyebrow"><span>Ticket</span></p><div class="mut" style="font-size:12px;line-height:1.55">Pick a stock first. An order fills at the price on the screen; the size is in cash shares from your Trades settings (max loss ${TK.inr(ses.settings.max_loss)} a trade).</div>`; return; }
+    if(open) d.innerHTML = `<p class="eyebrow"><span>Position · <b>${esc(sym)}</b></span><span class="mono">in ${minToHHMM(open.entryM)}</span></p>
+        <div class="pxopen">${pxSide(open)} ${open.side === 'long' ? 'long' : 'short'} ${open.shares.toLocaleString('en-IN')} sh @ ${fmt(open.entry)}</div>
+        <div class="pxopen">now <b id="pxMNow">—</b> · <b id="pxMPnl">—</b></div>
+        <button class="pxgo ${open.side === 'long' ? 'sh' : 'lg'}" id="pxCloseNow"></button>
+        <label class="pxl">Stop <input id="pxStop" type="number" step="0.05" inputmode="decimal" value="${open.stop}"></label><div class="pxchips" id="pxStopChips"></div>
+        <label class="pxl">Target <input id="pxTgt" type="number" step="0.05" inputmode="decimal" value="${open.target == null ? '' : open.target}" placeholder="none: you close it"></label><div class="pxchips" id="pxTgtChips"></div>
+        <button id="pxAmend">Move stop / target</button><div class="pxerr" id="pxErr"></div>`;
+    else d.innerHTML = `<p class="eyebrow"><span>Ticket · <b>${esc(sym)}</b></span><span class="mono" id="pxTkAt"></span></p>
+        <div class="pxsides"><button class="lg ${PX.side === 'long' ? 'on' : ''}" data-side="long">BUY · long</button><button class="sh ${PX.side === 'short' ? 'on' : ''}" data-side="short">SELL · short</button></div>
+        <div class="pxfrom" id="pxFrom"></div>
+        <label class="pxl"><span>Stop<i class="pxauto" title="Follows the price until you type or pick a level"></i></span><input id="pxStop" type="number" step="0.05" inputmode="decimal" value="${PX.stop == null ? '' : PX.stop}"></label><div class="pxchips" id="pxStopChips"></div>
+        <label class="pxl"><span>Target<i class="pxauto" title="Follows the price until you type or pick a level"></i></span><input id="pxTgt" type="number" step="0.05" inputmode="decimal" value="${PX.target == null ? '' : PX.target}" placeholder="none: you close it"></label><div class="pxchips" id="pxTgtChips"></div>
+        <dl class="size" id="pxCalc"></dl><div class="pxgate" id="pxGate"></div>
+        <button class="pxgo ${PX.side === 'long' ? 'lg' : 'sh'}" id="pxGo"></button><div class="pxerr" id="pxErr"></div>`;
+  }
+  pxUpdTicket();
+}
+function pxUpdTicket(){
+  const ses = PX.ses, sym = PX.sym; if(!ses || ses.done || !sym || !$('pxStop')) return;
+  const L = pxLevels(), px = L ? L.px : null, open = pxOpenIn(sym);
+  if(open){
+    if(!$('pxMNow')) return;
+    const mk = PH.mark(open, px), long = open.side === 'long', inProfit = px != null && (long ? px > open.entry : px < open.entry);
+    $('pxMNow').textContent = fmt(px); $('pxMPnl').textContent = `${pxInr(mk.gross)} · ${pxR(mk.r)}`; $('pxMPnl').className = mk.gross >= 0 ? 'up' : 'dn'; $('pxMPnl').title = 'Before costs';
+    $('pxCloseNow').textContent = `Close now at ₹${fmt(px)}`;
+    pxChips('pxStopChips', (inProfit ? [['entry', open.entry]] : []).concat(pxChipList('stop', open.side, L)), null);
+    pxChips('pxTgtChips', pxChipList('target', open.side, L), [1, 2, 3]);
+    $('pxErr').textContent = PX.err || ''; return;
+  }
+  if(!$('pxGo')) return;
+  $('pxTkAt').textContent = px == null ? 'loading…' : pxAt();
+  const row = PX.from && PX.from.symbol === sym ? PX.from : null;
+  $('pxFrom').innerHTML = row ? `from <b>${esc(row.setup)}</b> ${esc(row.at)}${row.stop != null ? `<br>its stop ${fmt(row.stop)} · target ${fmt(row.target)}` : ' · a note, no levels'}` : 'no alarm picked: your own idea';
+  $('pxTicket').querySelectorAll('.pxauto').forEach(el => { el.textContent = PX.own ? '' : 'auto'; });
+  const p = PH.plan(PX.side, px, PX.stop, PX.target), z = p.ok ? TK.size(px, PX.stop, ses.settings, PX.side) : null;
+  const led = PH.ledger(ses.trades, ses.settings), g = z ? PH.gate({sym, shares: z.shares, risk_inr: z.risk_inr, limited_by: z.limited_by}, led, ses.settings) : null;
+  const cost = z ? px * z.shares * PH.COST_PCT / 100 : 0, eat = z && z.risk_inr > 0 ? cost / z.risk_inr : 0;
+  $('pxCalc').innerHTML = !p.ok ? `<dt>Plan</dt><dd class="am">${esc(p.why)}</dd>` :
+    `<dt>Size</dt><dd${z.limited_by === 'position_cap' ? ' title="Held down by the position cap of your capital, not by the max loss"' : ''}>${z.shares ? `${z.shares.toLocaleString('en-IN')} sh · ${inr(z.position_inr)}${z.limited_by === 'position_cap' ? ' <span class="mut">· cap</span>' : ''}` : `<span class="dn">${esc(SIZE_WHY[z.limited_by] || 'no size')}</span>`}</dd>
+     <dt>Loss at stop</dt><dd class="dn">${inr(z.risk_inr)} <span class="mut">· ${fmt(p.risk / px * 100)} % away</span></dd>
+     <dt>Reward</dt><dd>${p.reward != null ? `<span class="up">${inr(z.shares * p.reward)}</span> <span class="mut">· R:R 1:${fmt(p.rr, 1)}</span>` : '<span class="mut">no target: you close it</span>'}</dd>
+     <dt>Costs</dt><dd class="${eat >= 0.25 ? 'am' : 'mut'}"${eat >= 0.25 ? ' title="The costs are a large part of what you risk: the stop is very near"' : ''}>${inr(cost)} · 0.10 %${eat >= 0.25 ? ` · ${Math.round(eat * 100)} % of the risk` : ''}</dd>`;
+  $('pxGate').innerHTML = !g ? '' : g.state === 'PASS' ? `<span class="gate pass">PASS</span><span class="mut">trade ${led.taken + 1} of ${ses.settings.max_trades} · ${TK.inr(led.room_inr)} of day risk left</span>` : `<span class="gate block">BLOCK</span><span>${esc(g.reason)}</span>`;
+  const go = $('pxGo'), can = p.ok && z && z.shares > 0 && !(g && g.hard), word = PX.side === 'long' ? 'BUY' : 'SELL';
+  go.disabled = !can; go.classList.toggle('warn', !!(can && g && g.state === 'BLOCK'));
+  go.textContent = !can ? word : `${word} ${z.shares.toLocaleString('en-IN')} sh at ₹${fmt(px)}${g && g.state === 'BLOCK' ? ' · past your day rule' : ''}`;
+  pxChips('pxStopChips', (row && row.side === PX.side && row.stop != null && (PX.side === 'long' ? row.stop < px : row.stop > px) ? [['alarm’s stop', px2(row.stop)]] : []).concat(pxChipList('stop', PX.side, L)), null);
+  pxChips('pxTgtChips', (row && row.side === PX.side && row.target != null && (PX.side === 'long' ? row.target > px : row.target < px) ? [['alarm’s target', px2(row.target)]] : []).concat(pxChipList('target', PX.side, L)), [1, 1.5, 2, 3]);
+  $('pxErr').textContent = PX.err || '';
+}
+function pxRenderPos(){
+  const d = $('pxPos'), ses = PX.ses; if(!d || !ses) return;
+  const open = ses.trades.filter(t => t.exit == null), done = ses.trades.filter(t => t.exit != null).slice().reverse();
+  d.innerHTML = `<p class="eyebrow"><span>Positions</span><span class="mono">${open.length} open · ${done.length} closed</span></p>` +
+    (open.map(t => `<div class="pxp ${t.sym === PX.sym ? 'on' : ''}" data-sym="${esc(t.sym)}"><span><span class="who">${esc(t.sym)}</span> ${pxSide(t)} ${t.shares.toLocaleString('en-IN')} @ ${fmt(t.entry)}</span><b data-pnl="${esc(t.id)}">—</b>
+       <span class="lv"><span>stop ${fmt(t.stop)}${t.target != null ? ' · target ' + fmt(t.target) : ''} · in ${minToHHMM(t.entryM)}</span>${ses.done ? '' : `<button data-close="${esc(t.id)}">Close</button>`}</span></div>`).join('') || (done.length ? '' : '<div class="mut" style="font-size:12px;padding:6px 2px">No trade yet.</div>')) +
+    done.map(t => `<div class="pxp ${t.sym === PX.sym ? 'on' : ''}" data-sym="${esc(t.sym)}"><span><span class="who">${esc(t.sym)}</span> ${pxSide(t)} ${fmt(t.entry)} → ${fmt(t.exit)}</span><b class="${t.net >= 0 ? 'up' : 'dn'}">${pxInr(t.net)} · ${pxR(t.r)}</b>
+       <span class="lv"><span>${minToHHMM(t.entryM)}–${minToHHMM(t.exitM)} · ${pxHow(t)}${t.broke ? ' · <span class="am">past a day rule</span>' : ''}</span></span></div>`).join('');
+  pxUpdPos();
+}
+function pxUpdPos(){
+  const ses = PX.ses; if(!ses) return;
+  ses.trades.forEach(t => { if(t.exit != null) return; const el = $('pxPos').querySelector(`[data-pnl="${t.id}"]`); if(!el) return; const mk = PH.mark(t, PH.priceAt(PX.bars[t.sym], ses.t)); el.textContent = `${pxInr(mk.gross)} · ${pxR(mk.r)}`; el.className = mk.gross >= 0 ? 'up' : 'dn'; });
+}
+function pxRenderReport(){
+  const d = $('pxReport'), ses = PX.ses; if(!d) return; d.hidden = !(ses && ses.done); if(d.hidden) return;
+  const R = PH.report(ses.trades), A = R.all, st = ses.settings, endM = ses.endM == null ? ses.flatM : ses.endM, slips = R.broke + R.widened;
+  const row = (name, x) => `<tr><td>${name}</td><td>${x.n}</td><td>${x.n ? `${x.wins} · ${x.winPct} %` : '—'}</td><td class="${x.r >= 0 ? 'up' : 'dn'}">${x.n ? pxR(x.r) : '—'}</td><td>${x.n ? pxR(x.avgR) : '—'}</td><td class="${x.net >= 0 ? 'up' : 'dn'}">${x.n ? pxInr(x.net) : '—'}</td></tr>`;
+  const aft = t => { const a = t.after; if(!a || t.reason === 'flat') return '';
+    const best = a.bestR != null ? `best ${pxR(a.bestR)} at ${minToHHMM(a.bestM)}, the day ended ${pxR(a.endR)}` : '';
+    if(t.reason === 'manual' && a.held) return `your plan would have ${a.held.reason === 'target' ? 'hit the target' : a.held.reason === 'stop' ? 'been stopped' : 'run to flat-by'} at ${minToHHMM(a.held.m)} (${pxR(a.held.r)})${best ? ' · ' + best : ''}`;
+    return best ? (t.reason === 'stop' ? 'after the stop: ' : 'after the target: ') + best : ''; };
+  d.innerHTML = `<p class="eyebrow"><span>Session card · ${esc(pxDayText(ses.day))} · 09:15 to ${minToHHMM(endM)}</span><span><button class="primary" id="pxAgain">New session</button></span></p>
+    <div class="pxkpis" style="margin-bottom:12px">
+      <div class="kpi"><div class="l">Result after costs</div><div class="n ${A.n ? (A.net >= 0 ? 'up' : 'dn') : ''}">${A.n ? pxInr(A.net) : '—'}</div><div class="sub">${A.n ? `${pxInr(A.gross)} before ${TK.inr(A.cost)} of costs` : 'no trade taken'}</div></div>
+      <div class="kpi"><div class="l">In R</div><div class="n ${A.n ? (A.r >= 0 ? 'up' : 'dn') : ''}">${A.n ? pxR(A.r) : '—'}</div><div class="sub">${A.n ? `${pxR(A.avgR)} a trade · wins ${pxR(A.avgWinR)} · losses ${pxR(A.avgLossR)}` : '1R = the loss at your first stop'}</div></div>
+      <div class="kpi"><div class="l">Trades</div><div class="n">${A.n}${A.n ? ` <small>${A.winPct} % won</small>` : ''}</div><div class="sub">${R.reasons.target} target · ${R.reasons.stop} stop · ${R.reasons.manual} by hand · ${R.reasons.flat} flat</div></div>
+      <div class="kpi"><div class="l">Your rules</div><div class="n ${slips ? 'am' : ''}">${slips ? `${slips} slip${slips > 1 ? 's' : ''}` : 'kept'}</div><div class="sub">${R.broke} past a day rule · ${R.widened} stop moved away</div></div>
+    </div>
+    <div class="pxtwo"><table class="pt"><thead><tr><th>Side</th><th>Trades</th><th>Won</th><th>R</th><th>R a trade</th><th>₹ after costs</th></tr></thead><tbody>${row('Long', R.long)}${row('Short', R.short)}${row('<b>All</b>', A)}</tbody></table>
+    <div class="twrap"><table class="pt"><thead><tr><th>In – out</th><th>Stock</th><th>Entry → exit</th><th>How</th><th>R</th><th>₹</th><th>What the day did next</th></tr></thead><tbody>${ses.trades.map(t => `<tr class="prow" data-sym="${esc(t.sym)}"><td>${minToHHMM(t.entryM)}–${minToHHMM(t.exitM)}</td><td><b>${esc(t.sym)}</b> ${pxSide(t)}<span class="u mut">${t.from ? esc(t.from.setup) + ' ' + esc(t.from.at) : 'own idea'}</span></td><td>${fmt(t.entry)} → ${fmt(t.exit)}<span class="u mut">${t.shares.toLocaleString('en-IN')} sh</span></td><td>${pxHow(t)}${t.broke ? '<span class="u am">past a day rule</span>' : ''}${(t.edits || []).some(e => e.wider) ? '<span class="u am">stop moved away</span>' : ''}</td><td class="${t.r >= 0 ? 'up' : 'dn'}">${pxR(t.r)}</td><td class="${t.net >= 0 ? 'up' : 'dn'}">${pxInr(t.net)}</td><td class="pxaft">${esc(aft(t))}</td></tr>`).join('') || '<tr><td colspan="7" class="mut">No trade in this session.</td></tr>'}</tbody></table></div></div>
+    <p class="note mut" style="font-size:11px;line-height:1.5;margin:8px 0 0">R is counted on the first stop of each trade, after costs of 0.10 % of the position. “What the day did next” reads the same stock from your exit to ${esc(st.flat_by)}, before costs. This is a record of one past session, not a forecast.</p>`;
+}
+function pxRenderHist(){
+  const d = $('pxHist'); if(!d) return;
+  const H = PX.hist, L = PH.lifetime(H), A = L.all, slips = L.broke + L.widened, held = PX.unsent.length, loading = PX.histState === 'loading';
+  const state = (PX.histState === 'error' ? `<div class="pxwait">Your record did not load from the server${H.length ? ': this list holds only the sessions this browser still keeps' : ''}. <button id="pxHistRetry">try again</button></div>` : '')
+    + (held && !loading ? `<div class="pxwait">${held} finished session${held > 1 ? 's are' : ' is'} kept in this browser until the server takes ${held > 1 ? 'them' : 'it'}${PX.sendErr ? ` (${esc(PX.sendErr)})` : ''}. <button id="pxSendNow" ${PX.sending ? 'disabled' : ''}>${PX.sending ? 'sending…' : 'send now'}</button></div>` : '');
+  const one = (name, x) => `<div class="kpi"><div class="l">${name}</div><div class="n ${x.n ? (x.r >= 0 ? 'up' : 'dn') : ''}">${x.n ? pxR(x.avgR) + ' <small>a trade</small>' : '—'}</div><div class="sub">${x.n ? `${x.n} trade${x.n > 1 ? 's' : ''} · ${x.winPct} % won · ${pxInr(x.net)}` : 'no trade yet'}</div></div>`;
+  const when = iso => { const t = new Date(iso); return isNaN(t) ? '' : t.toLocaleDateString('en-IN', {day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata'}); };
+  d.innerHTML = `<p class="eyebrow"><span>Your practice so far</span><span class="mono">${!H.length && PX.histState !== 'ok' ? (loading ? 'loading…' : 'not loaded') : `${L.sessions} session${L.sessions === 1 ? '' : 's'} · ${A.n} trade${A.n === 1 ? '' : 's'}`}</span></p>` + state + (H.length ? `<div class="pxkpis" style="margin-bottom:10px">${one('All trades', A)}${one('Long', L.long)}${one('Short', L.short)}<div class="kpi"><div class="l">Your rules</div><div class="n ${slips ? 'am' : ''}">${slips ? `${slips} slip${slips > 1 ? 's' : ''}` : 'kept'}</div><div class="sub">${L.broke} past a day rule · ${L.widened} stop moved away</div></div></div>
+    <div class="twrap"><table class="pt"><thead><tr><th>Practised</th><th>Session</th><th>Trades</th><th>Won</th><th>Long</th><th>Short</th><th>R</th><th>₹ after costs</th><th></th></tr></thead><tbody>${H.map(h => { const r = PH.report(h.trades); return `<tr><td>${esc(when(h.endedAt))}${h.unsent ? '<span class="u am">this browser only</span>' : ''}</td><td>${esc(pxDayText(h.day))}</td><td>${r.all.n}</td><td>${r.all.n ? r.all.winPct + ' %' : '—'}</td><td>${r.long.n ? `${r.long.n} · ${pxR(r.long.r)}` : '—'}</td><td>${r.short.n ? `${r.short.n} · ${pxR(r.short.r)}` : '—'}</td><td class="${r.all.r >= 0 ? 'up' : 'dn'}">${r.all.n ? pxR(r.all.r) : '—'}</td><td class="${r.all.net >= 0 ? 'up' : 'dn'}">${r.all.n ? pxInr(r.all.net) : '—'}</td><td><button data-review="${esc(h.id)}">review</button></td></tr>`; }).join('')}</tbody></table></div>`
+    : loading || PX.histState === 'error' ? '' : `<div class="mut" style="font-size:12px;line-height:1.55">No finished session yet. Each one you finish lands here with its long and its short results, so the difference between your two sides builds up over the sessions.</div>`);
+}
+
+// ----- actions -----
+function pxSelect(sym, row){
+  const ses = PX.ses; if(!ses || !sym) return;
+  const same = sym === PX.sym && !!PX.a;
+  PX.sym = sym; S.selected = sym; PX.from = row || (same ? PX.from : null); PX.err = '';
+  if(row && row.stop != null && (row.side === 'long' || row.side === 'short')) PX.side = row.side;
+  PX.stop = PX.target = null;
+  if(!same){ S.cview = null; hoverIdx = null; }
+  pxSave(); pxRenderFeed(true);
+  if(same && PX.bars[sym]){ if(!pxOpenIn(sym) && !ses.done) pxPrefill(); pxUpdMain(); pxRenderTicket(true); pxRenderPos(); }
+  else { pxRenderMain(true); pxRenderTicket(true); pxRenderPos(); }
+}
+function pxInputs(){               // the two boxes are the plan (a new trade) or the proposed move (an open one)
+  PX.err = ''; if($('pxErr')) $('pxErr').textContent = '';
+  if(pxOpenIn(PX.sym)) return;
+  PX.own = true; PX.stop = pxNum('pxStop'); PX.target = pxNum('pxTgt'); pxUpdTicket(); pxUpdMain();
+}
+function pxPlace(){
+  const ses = PX.ses, sym = PX.sym, L = pxLevels(), px = L && L.px; if(!ses || ses.done || !sym || px == null) return;
+  const p = PH.plan(PX.side, px, PX.stop, PX.target); if(!p.ok){ PX.err = p.why; pxUpdTicket(); return; }
+  const z = TK.size(px, PX.stop, ses.settings, PX.side), g = PH.gate({sym, shares: z.shares, risk_inr: z.risk_inr, limited_by: z.limited_by}, PH.ledger(ses.trades, ses.settings), ses.settings);
+  if(!z.shares || g.hard){ PX.err = g.reason; pxUpdTicket(); return; }
+  const row = PX.from && PX.from.symbol === sym ? PX.from : null;
+  ses.trades.push(PH.open({id: ses.id + '-' + (ses.trades.length + 1), sym, side: PX.side, shares: z.shares, entry: px, m: ses.t, stop: PX.stop, target: PX.target,
+    from: row ? {setup: row.setup, at: row.at, ref: row.ref} : null, broke: g.state === 'BLOCK' ? g.reason : null}));
+  PX.err = ''; pxSave(); pxRenderTicket(true); pxRenderPos(); pxUpdKpis(); pxUpdMain();
+}
+function pxAmendNow(){
+  const open = pxOpenIn(PX.sym), L = pxLevels(); if(!open || !L || L.px == null) return;
+  PX.err = PH.amend(open, PX.ses.t, L.px, pxNum('pxStop'), pxNum('pxTgt'));
+  if(!PX.err){ pxSave(); pxRenderPos(); pxUpdKpis(); pxUpdMain(); }
+  $('pxErr').textContent = PX.err;
+}
+function pxCloseTrade(id){
+  const ses = PX.ses, tr = ses && ses.trades.find(t => t.id === id); if(!tr || tr.exit != null || ses.done) return;
+  const px = PH.priceAt(PX.bars[tr.sym], ses.t); if(px == null) return;
+  PH.close(tr, px, ses.t, 'manual', ses.costPct); pxNote([{id: tr.id}]);
+  if(PX.sym === tr.sym){ PX.stop = PX.target = null; pxPrefill(); }
+  pxSave(); pxRenderTicket(true); pxRenderPos(); pxUpdKpis(); pxUpdMain(); pxUpdBar();
+}
+$('pxStart').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return;
+  if(b.id === 'pxRandom'){ const days = pxDays(), played = new Set(PX.hist.map(h => h.day)), pool = days.filter(x => !played.has(x)), from = pool.length ? pool : days; if(from.length) pxStart(from[Math.floor(Math.random() * from.length)]); }
+  else if(b.id === 'pxGoDay' && $('pxDaySel').value) pxStart($('pxDaySel').value); });
+$('pxBar').addEventListener('click', e => { const b = e.target.closest('button'); if(!b || !PX.ses) return;
+  if(b.id === 'pxPlay'){ PX.playing ? pxPause() : pxPlay(); }
+  else if(b.dataset.speed){ PX.speed = +b.dataset.speed; if(PX.playing) pxLoop(); pxUpdBar(); }
+  else if(b.dataset.step){ pxAdvance(+b.dataset.step); }
+  else if(b.id === 'pxNext'){ pxNextAlarm(); }
+  else if(b.id === 'pxEnd'){ if(PX.ses.done) pxCloseSession(); else if(b.dataset.sure) pxFinish(); else { pxPause(); b.dataset.sure = '1'; b.textContent = 'Click again to end'; setTimeout(() => { if(b.isConnected && b.dataset.sure){ delete b.dataset.sure; b.textContent = 'End session'; } }, 3500); } } });
+$('pxList').addEventListener('click', e => { const el = e.target.closest('.pxrow'); if(!el) return; const row = PX.feed.find(r => r.ref === el.dataset.ref); if(row) pxSelect(row.symbol, row); });
+$('pxFcol').addEventListener('change', () => { PX.fcol = $('pxFcol').value; PX.sig.feedN = null; pxRenderFeed(true); });
+$('pxFind').addEventListener('change', () => { const v = $('pxFind').value.trim().toUpperCase(); if(v in S.sectorsOf){ $('pxFind').value = ''; pxSelect(v, null); } });
+$('pxTicket').addEventListener('click', e => { const b = e.target.closest('button'); if(!b || !PX.ses) return;
+  const open = pxOpenIn(PX.sym), L = pxLevels(), px = L && L.px;
+  if(b.dataset.side){ PX.side = b.dataset.side; PX.err = ''; PX.stop = PX.target = null; pxPrefill(); pxRenderTicket(true); pxUpdMain(); return; }
+  const box = b.closest('.pxchips');
+  if(box){ let v = b.dataset.v != null ? +b.dataset.v : null;
+    if(b.dataset.r != null){ const base = open ? open.entry : px, stop = open ? open.stop0 : pxNum('pxStop'), side = open ? open.side : PX.side; if(base == null || stop == null) return; v = px2(base + (side === 'long' ? 1 : -1) * +b.dataset.r * Math.abs(base - stop)); }
+    $(box.id === 'pxStopChips' ? 'pxStop' : 'pxTgt').value = v; pxInputs(); return; }
+  if(b.id === 'pxGo') pxPlace(); else if(b.id === 'pxAmend') pxAmendNow(); else if(b.id === 'pxCloseNow' && open) pxCloseTrade(open.id); });
+$('pxTicket').addEventListener('input', e => { if(e.target.id === 'pxStop' || e.target.id === 'pxTgt') pxInputs(); });
+$('pxPos').addEventListener('click', e => { const c = e.target.closest('[data-close]'); if(c){ pxCloseTrade(c.dataset.close); return; } const el = e.target.closest('.pxp'); if(el) pxSelect(el.dataset.sym, null); });
+$('pxReport').addEventListener('click', e => { if(e.target.closest('#pxAgain')){ pxCloseSession(); return; } const tr = e.target.closest('tr.prow'); if(tr) pxSelect(tr.dataset.sym, null); });
+$('pxHist').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return;
+  if(b.dataset.review) pxReview(b.dataset.review); else if(b.id === 'pxHistRetry'){ PX.histState = 'loading'; pxRenderHist(); pxLoadHist(); } else if(b.id === 'pxSendNow'){ pxSendUnsent(); pxRenderHist(); } });
+$('practiceView').addEventListener('click', e => { const b = e.target.closest('button'); if(b) b.blur(); });      // Space stays the play / pause key after a click
+document.addEventListener('keydown', e => {
+  if(S.view !== 'practice' || !PX.ses || PX.ses.done || S.lbA || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,select,textarea')) return;
+  if(e.code === 'Space'){ e.preventDefault(); PX.playing ? pxPause() : pxPlay(); }
+  else if(e.key === 'ArrowRight'){ e.preventDefault(); pxAdvance(e.shiftKey ? 5 : 1); }
+});
+
 // ---------- live feed ----------
 function onLiveSnapshot(snap){
   const wasLive = S.live; S.liveSnap = snap; S.live = true;
@@ -1874,14 +2441,14 @@ document.addEventListener('click', e => {
   const c = e.target.closest('.card'); if(c){ S.selected = c.dataset.sym; renderCards(); renderDetail(); return; }
   const r = e.target.closest('.alert'); if(r){ S.selected = r.dataset.sym; enterReplay(S.day || todayIST(), r.dataset.at); }
 });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if(S.view === 'patterns') renderPatternDetail(); else if(S.view === 'trades'){ if(S.tsel != null) renderTradeDrawer({full: true}); } else if(S.view === 'alarms'){ if(S.asel) renderAlarmPanel(); } else renderDetail(); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if(S.view === 'patterns') renderPatternDetail(); else if(S.view === 'trades'){ if(S.tsel != null) renderTradeDrawer({full: true}); } else if(S.view === 'alarms'){ if(S.asel) renderAlarmPanel(); } else if(S.view === 'practice'){ if(PX.ses && PX.sym) pxRenderMain(true); } else renderDetail(); });
 
 (async () => {
   try{ const ins = await api('/api/instruments'); ins.forEach(i => { S.lots[i.symbol] = i.lot_size; S.sectorsOf[i.symbol] = i.sector; }); }catch(e){}
   populateSectors(); loadScreens(); loadTradeSettings();
   try{ const d = await api('/api/days'); S.days = d.days; S.live = d.live; S.expiry = d.expiry; }catch(e){ S.days = []; }
   populateDays(); loadStats(); setInterval(loadStats, 300000);
-  if(S.view !== 'scanner'){ document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === S.view)); $('scannerView').hidden = true; $('patternsView').hidden = S.view !== 'patterns'; $('deskView').hidden = S.view !== 'desk'; $('watchView').hidden = S.view !== 'watch'; $('tradesView').hidden = S.view !== 'trades'; $('alarmsView').hidden = S.view !== 'alarms'; if(S.view === 'patterns') loadPatternStats(); else if(S.view === 'desk') loadDesk(); else if(S.view === 'trades'){ renderTrades(); loadTrades(); loadPatterns(); } else if(S.view === 'alarms'){ renderAlarms(); loadAlarms(); } else { loadWatch(); loadPatterns(); loadDesk(); } }
+  if(S.view !== 'scanner'){ document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === S.view)); $('scannerView').hidden = true; $('patternsView').hidden = S.view !== 'patterns'; $('deskView').hidden = S.view !== 'desk'; $('watchView').hidden = S.view !== 'watch'; $('tradesView').hidden = S.view !== 'trades'; $('alarmsView').hidden = S.view !== 'alarms'; $('practiceView').hidden = S.view !== 'practice'; if(S.view === 'practice'){ /* entered once the start-up has picked its session */ } else if(S.view === 'patterns') loadPatternStats(); else if(S.view === 'desk') loadDesk(); else if(S.view === 'trades'){ renderTrades(); loadTrades(); loadPatterns(); } else if(S.view === 'alarms'){ renderAlarms(); loadAlarms(); } else { loadWatch(); loadPatterns(); loadDesk(); } }
   connect();
   let liveSnap = null;
   try{ liveSnap = await api('/api/scan'); }catch(e){}
@@ -1890,5 +2457,6 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
   else if(S.days.length){ enterReplay(S.days[0], '15:30', true); }
   else { showEmpty('No sessions stored yet. On the VPS run <code>docker compose run --rm ingest python backfill.py</code> to load the last 60 days, then reload.'); }
   S.booted = true;                                   // the start-up has picked its session: a framing page (Inside open) may now drive the clock
+  if(S.view === 'practice') pxEnter();
 })();
 </script></body></html>

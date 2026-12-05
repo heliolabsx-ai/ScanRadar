@@ -14,6 +14,7 @@ import live_trades as lt
 import trades as tr
 import alarms as alm
 import inside_open as iop
+import practice as prc
 import watch as wt
 import screens as sc
 from core.patterns import detector_hash
@@ -625,11 +626,14 @@ async def alarms_board(day: str, at: str | None = None):
     except rp.ReplayError as e:
         raise HTTPException(e.status_code, e.detail)
     settled = rp.day_is_settled(d, now)
+    # A preparation still running has the alarms in but not yet the pattern and trade rows: the board says so. Read
+    # before the rows, so a preparation that ends in between costs one more poll, never an unfinished board called ready.
+    preparing = settled and bool(await R.exists(f"prep:{d}"))
 
     def q():
         with connect() as con:
             need = settled and (al.replay_needed(con, d, al.scan_files()) or al.outcomes_needed(con, d))
-            return bool(need), alm.board(con, ld.desk_redis(), d, at_dt, live, bool(need))
+            return bool(need), alm.board(con, ld.desk_redis(), d, at_dt, live, bool(need) or preparing)
     need, body = await asyncio.get_running_loop().run_in_executor(None, q)
     if need:
         await _kick_prepare(d)
@@ -703,6 +707,30 @@ async def trades_paper(row_id: int, body: dict):
         raise HTTPException(404, f"no trade row {row_id}")
     await R.publish("trades:updated", json.dumps({"at": dt.datetime.now(IST).strftime("%H:%M"), "new": 0}))
     return row
+
+
+# ---------- Practice (the record of the Practice tab; the trading itself happens in the page) ----------
+@app.get("/api/practice/sessions")
+async def practice_sessions():
+    def q():
+        with connect() as con:
+            return {"sessions": prc.sessions(con)}
+    return await asyncio.get_running_loop().run_in_executor(None, q)
+
+
+@app.post("/api/practice/sessions")
+async def practice_save(body: dict):
+    try:
+        rec = prc.validate(body, _today())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    def work():
+        with connect() as con:
+            prc.save(con, rec)
+            con.commit()
+    await asyncio.get_running_loop().run_in_executor(None, work)
+    return {"ok": True, "id": rec["id"]}
 
 
 @app.websocket("/ws/scan")

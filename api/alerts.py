@@ -117,8 +117,21 @@ def _digest_replay(scan: dict, found: list[dict], frames: dict, refs: dict, prev
         apply_digest(scan, group, leans[key])
 
 
+def _replayed(cur, day: dt.date) -> dict[str, str]:
+    """scan -> the hash it was last replayed under for the day (replay_done). For a scan that never fired on the day
+    this mark is the only trace of the replay: it left no rows."""
+    cur.execute("SELECT scan, scan_hash FROM replay_done WHERE day=%s", (day,))
+    return {name: h for name, h in cur.fetchall()}
+
+
+def _replay_current(have: dict, done: dict, name: str, h: str) -> bool:
+    """A scan's replay of a day is up to date: its rows all carry the scan's hash, or it has none and was replayed under it."""
+    rows = have.get(name)
+    return rows == {h} if rows else done.get(name) == h
+
+
 def replay_needed(con, day: dt.date, scans: list[tuple[dict, str]]) -> bool:
-    """Cheap SQL-only check: is any scan missing replay rows for the day, or stored under an old hash?"""
+    """Cheap SQL-only check: is any scan not replayed over the day yet, or stored under an old hash?"""
     start, end = ist_day_bounds(day)
     with con.cursor() as cur:
         cur.execute("SELECT scan, payload->>'scan_hash' FROM alerts WHERE source='replay' AND ts>=%s AND ts<%s GROUP BY 1,2",
@@ -126,7 +139,8 @@ def replay_needed(con, day: dt.date, scans: list[tuple[dict, str]]) -> bool:
         have: dict[str, set] = {}
         for name, h in cur.fetchall():
             have.setdefault(name, set()).add(h)
-    return any(have.get(scan["name"]) != {h} for scan, h in scans)
+        done = _replayed(cur, day)
+    return any(not _replay_current(have, done, scan["name"], h) for scan, h in scans)
 
 
 def outcomes_needed(con, day: dt.date) -> bool:
@@ -139,7 +153,7 @@ def outcomes_needed(con, day: dt.date) -> bool:
 
 def ensure_replay_alerts(con, day: dt.date, frames: dict, refs: dict, scans: list[tuple[dict, str]], now: dt.datetime) -> None:
     """Cache per (day, scan): recompute when missing or when the scan file changed
-    (hash in payload). Never for a day still in progress."""
+    (hash in payload, or in replay_done for a scan that did not fire). Never for a day still in progress."""
     if not day_is_settled(day, now) or not frames:
         return
     start, end = ist_day_bounds(day)
@@ -149,13 +163,14 @@ def ensure_replay_alerts(con, day: dt.date, frames: dict, refs: dict, scans: lis
         have: dict[str, set] = {}
         for name, h in cur.fetchall():
             have.setdefault(name, set()).add(h)
+        done = _replayed(cur, day)
         current = {scan["name"] for scan, _ in scans}
         leans: dict = {}                          # (digest group, fire minute) -> the market's lean, shared by the group's scans
         for gone in set(have) - current:          # scan file renamed/removed: its replay rows are orphans
             cur.execute("DELETE FROM alerts WHERE source='replay' AND scan=%s AND ts>=%s AND ts<%s", (gone, start, end))
         for scan, h in scans:
             name = scan["name"]
-            if have.get(name) == {h}:
+            if _replay_current(have, done, name, h):
                 continue
             cur.execute("DELETE FROM alerts WHERE source='replay' AND scan=%s AND ts>=%s AND ts<%s", (name, start, end))
             tf, side = scan.get("timeframe", "5m"), scan.get("side")
@@ -189,6 +204,8 @@ def ensure_replay_alerts(con, day: dt.date, frames: dict, refs: dict, scans: lis
             rows = [(f["ts"].to_pydatetime(), name, f["symbol"], f["price"], json.dumps(f["payload"], default=float)) for f in found]
             if rows:
                 cur.executemany("INSERT INTO alerts(ts,scan,symbol,price,payload,source) VALUES(%s,%s,%s,%s,%s,'replay')", rows)
+            cur.execute("INSERT INTO replay_done(day, scan, scan_hash) VALUES(%s,%s,%s) "       # replayed, with or without a fire
+                        "ON CONFLICT (day, scan) DO UPDATE SET scan_hash=EXCLUDED.scan_hash, at=now()", (day, name, h))
     con.commit()
 
 

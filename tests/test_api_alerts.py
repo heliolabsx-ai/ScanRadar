@@ -220,3 +220,56 @@ def test_a_digest_scan_has_its_own_hash_salt(tmp_path, monkeypatch):
     monkeypatch.setattr(alerts, "DIGEST_SCHEMA", "test-other")
     after = dict((s["name"], h) for s, h in alerts.scan_files())
     assert after["plain"] == before["plain"] and after["dig"] != before["dig"]       # only the digest scans' replay rows are recomputed
+
+
+# ---------- a scan that never fired on a day: replay_done marks it replayed ----------
+class _MarksCur(RecordingCursor):
+    """Answers the two reads apart: the replay rows (scan, hash) and the replay_done marks (scan, hash)."""
+    def __init__(self, have, marks): super().__init__(); self.have, self.marks, self.last, self.params = have, marks, "", []
+    def execute(self, sql, params=None): self.executed.append(sql); self.params.append(params); self.last = sql
+    def fetchall(self): return self.marks if "replay_done" in self.last else self.have
+
+
+class _MarksCon(FakeCon):
+    def __init__(self, have=(), marks=()): self.cur = _MarksCur(list(have), list(marks)); self.commits = 0
+
+
+def test_replay_needed_reads_a_scan_without_rows_as_done_once_it_is_marked():
+    from alerts import replay_needed
+    day, scans = dt.date(2026, 10, 16), [({"name": "fired"}, "h1"), ({"name": "quiet"}, "h2")]
+    assert replay_needed(_MarksCon([("fired", "h1")], []), day, scans)                        # quiet: no rows, no mark
+    assert not replay_needed(_MarksCon([("fired", "h1")], [("quiet", "h2")]), day, scans)    # marked under its hash
+    assert replay_needed(_MarksCon([("fired", "h1")], [("quiet", "old")]), day, scans)       # the scan file changed since
+    assert replay_needed(_MarksCon([("fired", "old")], [("fired", "h1"), ("quiet", "h2")]), day, scans)   # rows of an old hash always count
+    assert replay_needed(_MarksCon([("fired", "h1"), ("fired", "old")], [("quiet", "h2")]), day, scans)
+    assert not replay_needed(_MarksCon([], []), day, [])
+
+
+def test_ensure_replay_alerts_marks_a_scan_that_did_not_fire_and_never_replays_it_twice(monkeypatch):
+    import alerts
+    from conftest import shaped_day
+    calls = []
+    monkeypatch.setattr(alerts, "fires", lambda scan, df, ctx, cooldown, prev=None: calls.append(scan["name"]) or [])
+    df, _ = shaped_day([0.1] * 22, base=100.0)
+    day, settled = dt.date(2026, 10, 16), T("09:15") + dt.timedelta(days=1)
+    frames, refs = {"X": df}, {"X": {"prev_close": 100.0, "prev_high": 101.0, "prev_low": 99.0}}
+    scans = [({"name": "quiet", "timeframe": "5m", "side": "long"}, "h2")]
+    con = _MarksCon([], [])
+    ensure_replay_alerts(con, day, frames, refs, scans, now=settled)
+    marks = [p for q, p in zip(con.cur.executed, con.cur.params) if "INSERT INTO replay_done" in q]
+    assert calls == ["quiet"] and [tuple(p) for p in marks] == [(day, "quiet", "h2")] and con.commits == 1
+    con = _MarksCon([], [("quiet", "h2")])                       # the next view of the day: nothing to do
+    ensure_replay_alerts(con, day, frames, refs, scans, now=settled)
+    assert calls == ["quiet"] and not any("INSERT" in q or "DELETE" in q for q in con.cur.executed)
+
+
+def test_ensure_replay_alerts_replays_a_marked_scan_again_when_its_file_changed(monkeypatch):
+    import alerts
+    from conftest import shaped_day
+    calls = []
+    monkeypatch.setattr(alerts, "fires", lambda scan, df, ctx, cooldown, prev=None: calls.append(scan["name"]) or [])
+    df, _ = shaped_day([0.1] * 22, base=100.0)
+    con = _MarksCon([], [("quiet", "old")])
+    ensure_replay_alerts(con, dt.date(2026, 10, 16), {"X": df}, {"X": {"prev_close": 100.0, "prev_high": 101.0, "prev_low": 99.0}},
+                         [({"name": "quiet", "timeframe": "5m", "side": "long"}, "h2")], now=T("09:15") + dt.timedelta(days=1))
+    assert calls == ["quiet"] and any("INSERT INTO replay_done" in q for q in con.cur.executed)

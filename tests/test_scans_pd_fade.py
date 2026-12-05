@@ -113,7 +113,7 @@ def test_replay_of_a_break_scan_carries_no_levels(monkeypatch):
     settled = dt.datetime(2026, 10, 17, 9, 0, tzinfo=pd.Timestamp("2026-10-16", tz=IST_NAME).tzinfo)
     alerts.ensure_replay_alerts(con, dt.date(2026, 10, 16), frames={"X": df}, refs={"X": {"prev_close": 100.0, "prev_high": 100.2, "prev_low": 99.0}},
                                 scans=[(SCANS["PDH break"], "h")], now=settled)
-    ins = [rows for q, rows in con.cur.executed if q.lstrip().startswith("INSERT")]
+    ins = [rows for q, rows in con.cur.executed if q.lstrip().startswith("INSERT INTO alerts")]
     assert len(ins) == 1 and len(ins[0]) == 1
     import json
     p = json.loads(ins[0][0][4])
