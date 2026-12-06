@@ -73,3 +73,75 @@ test('view helpers: fitView, niceStep, axisEvery, positionWords', () => {
   assert.deepEqual(X.positionWords(500, null, 510.85, 499, null), ['inside yesterday']);
   assert.deepEqual(X.positionWords(null, 1, 2, 3, 'up'), []);
 });
+
+// The chart's + and − buttons. A window is {a, b} in bar units over n bars; hi is the right edge of the whole chart
+// (fitView's full window: the end of the session when the day is not over). The default views come from fitView.
+const near = (got, want) => { assert.ok(Math.abs(got.a - want.a) < 1e-6 && Math.abs(got.b - want.b) < 1e-6, `${JSON.stringify(got)} is not ${JSON.stringify(want)}`); };
+
+test('zoomStep: + brings the latest bars closer and keeps the last bar at the right edge', () => {
+  near(X.zoomStep({ a: 254.5, b: 375.5, n: 375, hi: 375.5 }, 1), { a: 290.8, b: 375.5 });      // 1m, the last two hours: 121 bars -> 84.7
+  near(X.zoomStep({ a: -0.5, b: 375.5, n: 375, hi: 375.5 }, 1), { a: 112.3, b: 375.5 });       // the whole day
+});
+
+test('zoomStep: + never goes closer than 12 bars', () => {
+  near(X.zoomStep({ a: 360.5, b: 375.5, n: 375, hi: 375.5 }, 1), { a: 363.5, b: 375.5 });
+  near(X.zoomStep({ a: 363.5, b: 375.5, n: 375, hi: 375.5 }, 1), { a: 363.5, b: 375.5 });
+});
+
+test('zoomStep: − shows more bars and stops when the whole chart is shown', () => {
+  near(X.zoomStep({ a: 254.5, b: 375.5, n: 375, hi: 375.5 }, -1), { a: 375.5 - 121 / 0.7, b: 375.5 });
+  near(X.zoomStep({ a: 99.5, b: 375.5, n: 375, hi: 375.5 }, -1), { a: -0.5, b: 375.5 });       // the step would pass the first bar: it ends there
+  near(X.zoomStep({ a: -0.5, b: 375.5, n: 375, hi: 375.5 }, -1), { a: -0.5, b: 375.5 });       // nothing more to show
+  near(X.zoomStep({ a: -0.5, b: 375.5, n: 375 }, -1), { a: -0.5, b: 375.5 });                  // without hi the last bar is the edge
+});
+
+test('zoomStep: a window dragged back in time zooms around its middle', () => {
+  const back = { a: 100.5, b: 200.5, n: 375, hi: 375.5 };
+  near(X.zoomStep(back, 1), { a: 115.5, b: 185.5 });
+  near(X.zoomStep(back, -1), { a: 150.5 - 50 / 0.7, b: 150.5 + 50 / 0.7 });
+  near(X.zoomStep({ ...X.zoomStep(back, 1), n: 375, hi: 375.5 }, -1), { a: 100.5, b: 200.5 });   // − undoes +
+  near(X.zoomStep({ a: 9.5, b: 109.5, n: 375, hi: 375.5 }, -1), { a: -0.5, b: 100 / 0.7 - 0.5 });   // the left has run out: the bars on the right
+});
+
+test('zoomStep: with empty room on the right, + uses the room before it drops a bar', () => {
+  const morning = { a: -0.5, b: 120.5, n: 46, hi: 375.5 };                           // live at 10:00, the two-hour window: 46 bars, 75 slots still empty
+  near(X.zoomStep(morning, 1), { a: -0.5, b: 121 * 0.7 - 0.5 });                     // every bar of the day stays, the candles are bigger
+  const open = { a: -0.5, b: 750.5, n: 376, hi: 750.5 };                             // practice at 09:15: yesterday, and today still to come
+  const one = X.zoomStep(open, 1), two = X.zoomStep({ ...one, n: 376, hi: 750.5 }, 1);
+  near(one, { a: -0.5, b: 751 * 0.7 - 0.5 });
+  near(two, { a: 376.5 - 751 * 0.49, b: 376.5 });                                    // no room left: now it ends at the last bar
+  near(X.zoomStep({ ...two, n: 376, hi: 750.5 }, -1), one);                          // − undoes each step
+  near(X.zoomStep({ ...one, n: 376, hi: 750.5 }, -1), open);
+});
+
+test('zoomStep: − ends at the whole chart, the room for the rest of the session included, and never opens more', () => {
+  near(X.zoomStep({ a: -0.5, b: 120.5, n: 46, hi: 375.5 }, -1), { a: -0.5, b: 121 / 0.7 - 0.5 });
+  near(X.zoomStep({ a: -0.5, b: 352.5, n: 46, hi: 375.5 }, -1), { a: -0.5, b: 375.5 });      // the day's end is the limit
+  near(X.zoomStep({ a: -0.5, b: 375.5, n: 46, hi: 375.5 }, -1), { a: -0.5, b: 375.5 });
+  near(X.zoomStep({ a: -0.5, b: 750.5, n: 376, hi: 750.5 }, -1), { a: -0.5, b: 750.5 });
+  near(X.zoomStep({ a: 4.5, b: 755.5, n: 381, hi: 750.5 }, -1), { a: -0.5, b: 750.5 });      // a window that had slid: back to the chart, no wider
+});
+
+// The window when bars arrive (a new minute) or go (the replay slider moved back).
+test('follow: a new bar at the right edge takes the window with it', () => {
+  near(X.follow({ a: 254.5, b: 375.5, n: 375 }, 376), { a: 255.5, b: 376.5 });
+  near(X.follow({ a: 290.8, b: 375.5, n: 375 }, 380), { a: 295.8, b: 380.5 });
+});
+
+test('follow: new bars fill the empty room on the right before the window moves', () => {
+  near(X.follow({ a: -0.5, b: 750.5, n: 376 }, 436), { a: -0.5, b: 750.5 });                 // practice, an hour later: yesterday is still on the chart
+  near(X.follow({ a: -0.5, b: 120.5, n: 46 }, 100), { a: -0.5, b: 120.5 });
+  near(X.follow({ a: -0.5, b: 120.5, n: 46 }, 130), { a: 9.5, b: 130.5 });                   // only the part that does not fit
+});
+
+test('follow: a window dragged back in time stays where it is', () => {
+  near(X.follow({ a: 9.5, b: 109.5, n: 375 }, 376), { a: 9.5, b: 109.5 });
+  near(X.follow({ a: 9.5, b: 109.5, n: 375 }, 300), { a: 9.5, b: 109.5 });
+});
+
+test('follow: going back in time the window goes back with the last bar, never past the first one', () => {
+  near(X.follow({ a: 254.5, b: 375.5, n: 375 }, 345), { a: 224.5, b: 345.5 });
+  near(X.follow({ a: 254.5, b: 375.5, n: 375 }, 46), { a: -0.5, b: 120.5 });                 // the window a fresh chart opens with at 10:00
+  near(X.follow({ a: -0.5, b: 375.5, n: 375 }, 46), { a: -0.5, b: 375.5 });                  // the whole day stays the whole day
+  near(X.follow(X.follow({ a: -0.5, b: 525.2, n: 376 }, 300), 376), { a: -0.5, b: 525.2 });  // back and forth ends where it began
+});

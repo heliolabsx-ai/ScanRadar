@@ -11,7 +11,7 @@
 <script src="watch.js?v=052fe9a"></script>
 <script src="trades.js?v=5e3d8fa"></script>
 <script src="alarms.js?v=eb3a7a1"></script>
-<script src="structure.js?v=9337f0c"></script>
+<script src="structure.js?v=c900c56"></script>
 <script src="practice.js?v=56630d7"></script>
 <style>
 /* Layout: control strip → sector/breadth rail → bull/bear card grid → detail panel with canvas chart. Terminal-style data UI. */
@@ -115,6 +115,9 @@ canvas{display:block;width:100%;max-width:100%;margin-top:10px;border-radius:4px
 .tfrow .lbl{font:500 9px var(--sans);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-right:2px}
 .tfrow .ov{font:600 10px var(--mono);padding:1px 6px;border:1px solid var(--line);border-radius:10px;color:var(--muted);background:var(--panel);cursor:pointer}.tfrow .ov.on{border-color:var(--fg);color:var(--fg)}.tfrow .ov.bos.on{border-color:var(--accent);color:var(--accent)}
 .tfrow .ctl[hidden]{display:none}
+.tfrow .ov.zm{font:600 15px/1 var(--mono);padding:2px 0;width:30px;text-align:center;color:var(--fg)}.tfrow .ov.zm:active{background:var(--line)}@media (hover:hover){.tfrow .ov.zm:hover{border-color:var(--fg)}}
+.lightbox .tfrow .ov.zm{font-size:17px;width:36px;padding:3px 0}
+@media (pointer:coarse){.tfrow .ov.zm,.lightbox .tfrow .ov.zm{font-size:19px;width:48px;padding:9px 0}.tfrow .ov.zm+.ov.zm{margin-left:8px}}      /* a finger, not a mouse: the two buttons are the only zoom on a phone */
 .filters{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:-4px 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
 .filters .eyebrow{margin:0}.filters label{gap:4px}.filters input[type=number]{width:64px}.filters select{max-width:150px}
 .filters .chk{display:inline-flex;align-items:center;gap:4px;cursor:pointer}.filters.on{border-color:var(--accent)}
@@ -690,6 +693,7 @@ function renderChartCtl(el, a){
   const chips = [['vwap','VWAP'],['pd','PDH/PDL'],['piv','pivot lines'],['or','opening range'],['ob','order block'],['bos','BOS / CHoCH'],['sw','swings'],['al','alarms'],['ses','session lines']];
   const open = S.lbA || S.ctlOpen;
   el.innerHTML = `<span class="grp"><span class="lbl">days</span>${[1,2,3].map(d => `<button class="ov ${S.cdays === d ? 'on' : ''}" data-days="${d}" title="Sessions on the chart">${d}</button>`).join('')}</span>
+   <span class="grp"><span class="lbl">zoom</span><button class="ov zm" data-zoom="-1" title="Zoom out: more candles, up to the whole chart" aria-label="Zoom out">−</button><button class="ov zm" data-zoom="1" title="Zoom in: bigger candles, the latest one stays on the chart" aria-label="Zoom in">+</button></span>
    ${open ? `<span class="grp">${chips.map(([k, n]) => `<button class="ov ${k === 'bos' ? 'bos' : ''} ${S.ov[k] ? 'on' : ''}" data-ov="${k}">${n}</button>`).join('')}</span>
    <span class="grp"><span class="lbl">swing</span>${[2,3,5].map(k => `<button class="ov ${S.swing === k ? 'on' : ''}" data-swing="${k}" title="Swing strength on 5-minute bars">${k}</button>`).join('')}</span>` : ''}
    ${curTf() === '1m' && S.cdays === 1 ? `<button class="ov" data-fit>${S.cfull ? 'last 2 h' : 'fit day'}</button>` : ''}${S.lbA ? '' : `<button class="ov ${S.ctlOpen ? 'on' : ''}" data-gear title="Show or hide the chart overlays">⚙</button><button class="expand" title="Open the stock panel (or click the chart)">⤢ enlarge</button>`}`;
@@ -698,6 +702,7 @@ function renderChartCtl(el, a){
   el.querySelectorAll('[data-ov]').forEach(b => b.onclick = () => { S.ov[b.dataset.ov] = S.ov[b.dataset.ov] ? 0 : 1; saveOv(); b.classList.toggle('on', !!S.ov[b.dataset.ov]); drawChart(a); });
   el.querySelectorAll('[data-swing]').forEach(b => b.onclick = () => { S.swing = +b.dataset.swing; saveOv(); chartCache.calc = null; renderChartCtl(el, a); drawChart(a); fillStructureUI(); });
   const f = el.querySelector('[data-fit]'); if(f) f.onclick = () => { S.cfull = !S.cfull; S.cview = null; renderChartCtl(el, a); drawChart(a); };
+  el.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => { const v = S.cview; if(!v) return; Object.assign(v, SX.zoomStep(v, +b.dataset.zoom)); clampView(); hoverIdx = null; drawChart(a); });
   const x = el.querySelector('.expand'); if(x) x.onclick = () => openStockPanel(a);
 }
 function wireChart(a){
@@ -765,7 +770,8 @@ function drawChart(a){
   const vkey = [a.symbol, tfm, S.cdays, S.cfull, ser.day, cv.width].join('|');
   let v = S.cview && S.cview.key === vkey ? S.cview : null;
   if(!v){ v = Object.assign(SX.fitView(BARS.length, i0, perDay, ser.days.length, tfm, S.cfull), {key: vkey, n: BARS.length}); S.cview = v; }
-  else if(BARS.length !== v.n){ if(v.b >= v.n - 1){ const dd = BARS.length - v.n; v.a += dd; v.b += dd; } v.n = BARS.length; clampView(); }
+  else if(BARS.length !== v.n){ Object.assign(v, SX.follow(v, BARS.length)); v.n = BARS.length; clampView(); }
+  v.hi = SX.fitView(BARS.length, i0, perDay, ser.days.length, tfm, true).b;      // the right edge of the whole chart: where the − button stops
   const slot = (W - pL - pR) / (v.b - v.a), X = i => pL + (i - v.a) * slot, bw = Math.max(2, Math.min(big ? 24 : 16, slot * 0.78)), stubX = W - pR - (W - pL - pR) * 0.2;
   const vis = BARS.filter(b => b.i >= v.a - 1 && b.i <= v.b + 1);
   if(!vis.length){ ctx.fillStyle = C('--muted'); ctx.fillText('nothing here · drag back or press fit', pL + 4, pT + 14); return; }
@@ -874,7 +880,7 @@ function drawChart(a){
       const ev = st.ev.find(e => SX.mapIndex(BARS, B5, e.i, true, tfm) === i); if(ev) extra += `  · ${ev.kind} ${ev.dir}`;
       const hit = (S.alerts || []).find(al => al.symbol === a.symbol && al.ts.slice(0, 10) === b.day && al.ts.slice(11, 16) <= ser.at && Math.floor(hhmmToMin(al.ts.slice(11, 16)) / tfm) === b.slot); if(hit) extra += `  ▲ ${hit.scan}`;
       if(readout) readout.textContent = `${b.day !== ser.day ? b.day.slice(5) + ' ' : ''}${minToHHMM(b.m)}  O ${fmt(b.o)}  H ${fmt(b.h)}  L ${fmt(b.l)}  C ${fmt(b.c)}  V ${b.stub && !b.v ? '—' : K(b.v)}${extra}  OI ${K(b.oi)}`; }
-  } else if(readout) readout.textContent = `${curTf()} · ${ser.days.length < S.cdays ? `${ser.days.length} of ${S.cdays} sessions stored` : `${S.cdays} session${S.cdays > 1 ? 's' : ''}`}${tfm === 1 && S.cdays === 1 && !S.cfull ? ' · last 2 h, drag to pan' : ''} · structure on 5m bars, swing ${S.swing}${chartCache.delta === false ? ' · backfilled day, no tick delta' : ''}`;
+  } else if(readout) readout.textContent = `${curTf()} · ${ser.days.length < S.cdays ? `${ser.days.length} of ${S.cdays} sessions stored` : `${S.cdays} session${S.cdays > 1 ? 's' : ''}`}${tfm === 1 && S.cdays === 1 && !S.cfull && Math.abs(v.b - v.a - 121) < 0.5 && v.b >= BARS.length ? ' · last 2 h, drag to pan' : ''} · structure on 5m bars, swing ${S.swing}${chartCache.delta === false ? ' · backfilled day, no tick delta' : ''}`;
 }
 function drawChartDaily(a, cv){
   const ctx = cv.getContext('2d'), C = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();

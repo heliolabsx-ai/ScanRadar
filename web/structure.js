@@ -70,6 +70,30 @@
     return { a: a - 0.5, b: b + 0.5 };
   }
 
+  // One press of the chart's + (dir 1) or − (dir -1) on the window v = {a, b} over v.n bars. + shows 30 % fewer bars (never
+  // fewer than VIEW_MIN), − undoes it. While the latest bar is on the chart the window ends at that bar, so + uses up empty
+  // room on the right before it drops a single candle; a window dragged back in time zooms around its middle. A window wider
+  // than the bars starts at the first bar and takes the rest on the right, up to v.hi: the right edge of the whole chart
+  // (fitView's full window, the end of the session when the day is not over). There − does nothing more.
+  const VIEW_MIN = 12, ZOOM = 0.7;
+  function zoomStep(v, dir) {
+    const n = v.n || 0, w0 = v.b - v.a, hi = Math.max(v.hi || 0, n + 0.5);
+    if (!(w0 > 0) || (dir < 0 && v.a <= -0.5 && v.b >= hi)) return { a: v.a, b: v.b };
+    const w = dir > 0 ? Math.max(w0 * ZOOM, Math.min(w0, VIEW_MIN)) : w0 / ZOOM;
+    let b = v.b >= n - 1 ? n + 0.5 : Math.min((v.a + v.b + w) / 2, n + 0.5), a = b - w;
+    if (a < -0.5) { a = -0.5; b = Math.min(a + w, hi); }
+    return { a, b };
+  }
+
+  // The window when the bars go from v.n to n (a new minute, or the replay slider). A window dragged back in time stays.
+  // Otherwise new bars first fill the empty room on its right and it moves only by what does not fit; going back in time it
+  // goes back with the last bar, but never past the first one.
+  function follow(v, n) {
+    let d = 0;
+    if (v.b >= v.n - 1) d = n > v.n ? Math.max(0, n + 0.5 - v.b) : Math.max(n - v.n, Math.min(0, -0.5 - v.a));
+    return { a: v.a + d, b: v.b + d };
+  }
+
   // Minutes between time-axis labels so they sit at least 64 px apart.
   function axisEvery(tf, slot) { return [15, 30, 60, 120, 180, 375].find(e => e / tf * slot >= 64) || 375; }
 
@@ -82,5 +106,5 @@
     return w;
   }
 
-  root.ScanStructure = { resample, structure, mapIndex, niceStep, fitView, axisEvery, positionWords, minOf, dayOf };
+  root.ScanStructure = { resample, structure, mapIndex, niceStep, fitView, zoomStep, follow, axisEvery, positionWords, minOf, dayOf };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
