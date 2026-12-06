@@ -105,9 +105,9 @@ def main(argv=None) -> int:
     from replay import load_day
     DB = os.environ["DATABASE_URL"]
     today = dt.datetime.now(IST).date()
-    with psycopg.connect(DB) as con, con.cursor() as cur:
-        cur.execute("SELECT DISTINCT (ts AT TIME ZONE 'Asia/Kolkata')::date AS d FROM candles_1m WHERE symbol='RELIANCE' ORDER BY d DESC LIMIT %s", (args.days + 1,))
-        days = [r[0] for r in cur.fetchall() if r[0] < today][: args.days][::-1]
+    with psycopg.connect(DB) as con:
+        from core import sessions
+        days = [d for d in sessions.stored_days(con, limit=args.days + 1) if d < today][: args.days][::-1]
     if not days:
         print("no stored days older than today")
         return 1

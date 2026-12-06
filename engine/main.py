@@ -10,6 +10,7 @@ from analytics import analyse, score
 from rules import resample, resampler, evaluate, trade_levels, continuous, join_sessions, in_hours, hours_window, validate_scan, story, alert_text
 from rules import LEAN, digest, strength, market_vote, market, apply_digest, digest_text
 from notify import telegram
+import sessions
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger("engine")
@@ -107,10 +108,8 @@ def prev_session_bars(tf: str) -> dict[str, pd.DataFrame]:
     key = (today, tf)
     if key in _PREV:
         return _PREV[key]
-    start = dt.datetime.combine(today, dt.time(0), IST)
-    with psycopg.connect(DB) as con, con.cursor() as cur:
-        cur.execute("SELECT max((ts AT TIME ZONE 'Asia/Kolkata')::date) FROM candles_1m WHERE symbol='RELIANCE' AND ts < %s", (start,))
-        prev = cur.fetchone()[0]
+    with psycopg.connect(DB) as con:
+        prev = sessions.prev_session(con, today)      # a date that holds a stray candle (a holiday) is not it
         out: dict[str, pd.DataFrame] = {}
         if prev:
             df = pd.read_sql("SELECT ts,symbol,open,high,low,close,volume,oi,delta FROM candles_1m WHERE ts >= %s AND ts < %s ORDER BY symbol, ts",

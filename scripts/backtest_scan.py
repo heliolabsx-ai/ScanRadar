@@ -17,14 +17,13 @@ import replay as rp
 import trades
 from desk import pnl_for
 from core.sizing import shares, DEFAULTS
+from core import sessions
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 
 def stored_days(con, n: int) -> list[dt.date]:
-    with con.cursor() as cur:
-        cur.execute("SELECT DISTINCT (ts AT TIME ZONE 'Asia/Kolkata')::date AS d FROM candles_1m WHERE symbol='RELIANCE' ORDER BY d DESC LIMIT %s", (n,))
-        return [r[0] for r in cur.fetchall()]
+    return sessions.stored_days(con, limit=n)        # sessions, not dates: a holiday that holds a stray candle is left out
 
 
 def main():

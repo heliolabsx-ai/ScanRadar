@@ -18,6 +18,7 @@ import practice as prc
 import watch as wt
 import screens as sc
 from core.patterns import detector_hash
+from core import sessions
 from core.notify import telegram
 
 logging.basicConfig(level=logging.INFO)
@@ -94,9 +95,7 @@ async def scan():
 async def days():
     def q():
         with connect() as con, con.cursor() as cur:
-            cur.execute("SELECT DISTINCT (ts AT TIME ZONE 'Asia/Kolkata')::date AS d FROM candles_1m "
-                        "WHERE symbol='RELIANCE' ORDER BY d DESC")
-            ds = [r[0].isoformat() for r in cur.fetchall()]
+            ds = [d.isoformat() for d in sessions.stored_days(con, now=dt.datetime.now(IST))]   # a date with a stray candle is no session
             cur.execute("SELECT min(expiry) FROM instruments")
             ex = cur.fetchone()[0]
         return ds, ex

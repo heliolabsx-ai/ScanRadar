@@ -9,6 +9,7 @@ from core.rules import resample, trade_levels, continuous, join_sessions, story,
 from core.rules import LEAN, digest, strength, market_vote, market, apply_digest
 from core.backtest import fires, outcome, prev_bars
 from core.calendar import is_trading_day
+from core import sessions
 
 from replay import IST, SETTLED, day_is_settled  # noqa: F401  (re-exported for tests)
 
@@ -67,10 +68,7 @@ def prev_session_frames(con, day: dt.date) -> dict:
     """1-minute frames of the last stored session before `day` (empty when none)."""
     if _PREV.get("day") == day:
         return _PREV["frames"]
-    start, _ = ist_day_bounds(day)
-    with con.cursor() as cur:
-        cur.execute("SELECT max((ts AT TIME ZONE 'Asia/Kolkata')::date) FROM candles_1m WHERE symbol='RELIANCE' AND ts < %s", (start,))
-        prev = cur.fetchone()[0]
+    prev = sessions.prev_session(con, day)            # a date that holds a stray candle (a holiday) is not it
     import replay as rp
     frames = rp.load_day(con, prev) if prev else {}
     _PREV.clear(); _PREV.update({"day": day, "frames": frames})

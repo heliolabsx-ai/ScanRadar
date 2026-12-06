@@ -64,3 +64,30 @@ def shaped_day(rel_pcts, base: float = 100.0, prev_close: float | None = None, o
                          "low": min(o, c) - jitter, "close": c, "volume": int(vol[b] / 5), "oi": int(oi[b]), "delta": 0})
         prev = target
     return pd.DataFrame(rows), (prev_close if prev_close is not None else base)
+
+
+class ProbeDB:
+    """The candle store as the session probes see it, connection and cursor in one. `days`: {date: the probe symbol's
+    one-minute candles inside market hours}; `daily`: the dates that hold a daily candle. A statement it does not know
+    returns no rows."""
+    def __init__(self, days: dict, daily=()):
+        self.days, self.daily, self._rows = dict(days), sorted(daily), []
+
+    def cursor(self): return self
+    def commit(self): pass
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def fetchall(self): return list(self._rows)
+    def fetchone(self): return self._rows[0] if self._rows else None
+
+    def execute(self, sql, params=None):
+        import datetime as dt
+        ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+        day_of = lambda v: v.astimezone(ist).date() if isinstance(v, dt.datetime) else v
+        if "candles_1m" in sql and "count(" in sql:              # candles per date, newest first, optionally before a moment
+            before = day_of((params or {}).get("before"))
+            self._rows = sorted(((d, n) for d, n in self.days.items() if before is None or d < before), reverse=True)
+        elif "candles_1d" in sql:
+            self._rows = [(max((d for d in self.daily if d < params[0]), default=None),)]
+        else:
+            self._rows = []

@@ -4,6 +4,7 @@ import os, glob, json, hashlib, datetime as dt
 import pandas as pd
 from core.screens import evaluate, lookback_days
 from replay import session_bounds
+from core import sessions
 
 SCREEN_DIR = os.environ.get("SCREEN_DIR", "/app/screens")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -47,11 +48,15 @@ def forming_day(con, day: dt.date, at: dt.datetime) -> dict[str, dict]:
 def recent_days(con, after: dt.date, before: dt.date) -> dict[str, pd.DataFrame]:
     """Sessions after the last backfilled daily bar and before `before`, aggregated from the
     minute candles, so a screen never skips yesterday because the nightly backfill has not run."""
+    days = [d for d in sessions.stored_days(con) if after < d < before]      # a date with a stray candle is no daily bar
+    if not days:
+        return {}
     with con.cursor() as cur:
         cur.execute("""SELECT symbol, (ts AT TIME ZONE 'Asia/Kolkata')::date AS d,
                               (array_agg(open ORDER BY ts))[1], max(high), min(low), (array_agg(close ORDER BY ts DESC))[1], sum(volume)
-                       FROM candles_1m WHERE ts >= %s AND ts < %s GROUP BY symbol, d ORDER BY symbol, d""",
-                    (dt.datetime.combine(after + dt.timedelta(days=1), dt.time(0), IST), dt.datetime.combine(before, dt.time(0), IST)))
+                       FROM candles_1m WHERE ts >= %s AND ts < %s AND (ts AT TIME ZONE 'Asia/Kolkata')::date = ANY(%s)
+                       GROUP BY symbol, d ORDER BY symbol, d""",
+                    (dt.datetime.combine(after + dt.timedelta(days=1), dt.time(0), IST), dt.datetime.combine(before, dt.time(0), IST), days))
         rows = cur.fetchall()
     if not rows:
         return {}
@@ -92,9 +97,9 @@ def as_of_label(con, screen: dict, day: dt.date, minute: dt.datetime) -> str:
     if basis(screen) == "intraday":
         return minute.strftime("%H:%M")
     with con.cursor() as cur:
-        cur.execute("SELECT max(d) FROM (SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date AS d FROM candles_1m WHERE symbol='RELIANCE' AND ts < %s UNION SELECT max(day) FROM candles_1d WHERE day < %s) x",
-                    (dt.datetime.combine(day, dt.time(0), IST), day))
-        last = cur.fetchone()[0]
+        cur.execute("SELECT max(day) FROM candles_1d WHERE day < %s", (day,))
+        daily = cur.fetchone()[0]
+    last = max((d for d in (sessions.prev_session(con, day), daily) if d), default=None)   # the minute store can be a session ahead
     return f"close of {last.strftime('%a %d %b')}" if last else "previous close"
 
 
