@@ -257,20 +257,23 @@ and any API error (a wrong key shows as `AuthenticationError`, no credit as
 `BadRequestError ... credit balance`). Each call is stored in `desk_calls` with
 its context, output, usage and rupee cost.
 
-## 10. Watch tab (multi-ticker board)
+## 10. Watchlist page (your saved stocks in one place)
 
-The **Watch** tab shows a board of tickers you choose, each as a card that fills with the
-day's colour in proportion to the move, with a rolling price, a PDL · PC · VWAP · PDH
-position bar, the last hour as a sparkline, the OI label, RVOL, the buy/sell share of the
-tick-rule delta, and chips for the symbol's patterns (with confidence) and desk verdicts.
-A new trigger or verdict flashes the card. Type a symbol to add it, ✕ removes it, and the
-groups load the scanner's picks, today's triggered names or a sector. Sorting by % change,
-rank, RVOL or events re-ranks every five minutes, never on every tick. Clicking a card opens
-a drawer with the full chart (every timeframe, VWAP, pivots, opening range, order block,
-alert markers), the levels strip, the trade sized in cash shares from the Trades settings, the
-symbol's patterns, desk verdicts and rule alerts, and buttons into the other tabs. The
-board follows the date and time slider like everything else; the list is saved in the
-browser. `GET /api/watch?symbols=A,B&day=&at=` serves it, up to 30 symbols per call.
+**Watchlist** (`/watchlist.html`, the link between Desk and Trades; it replaced the Watch tab
+on 13 Dec 2026) is one page for the stocks you save. Search by NSE symbol or sector, add a
+stock, tap its chip to show or hide it, ✕ removes it. The list is kept on the server, so the
+phone and the Mac show the same one (60 stocks at most). Each shown stock is one row with a
+cell per system (PDH, PDL, PDH fade, PDL fade, Inside open, Pattern, and its usual move: the
+average biggest rise and fall inside a day over its last 20 sessions), a 5-minute chart with
+every entry, stop, target and exit, and a card with the level ladder, the day's story and the
+stock's own record. A stored session replays on the page's clock (play, 1× 2× 4×, drag, ← →);
+a running session is followed live and read every 15 seconds, and **Go to live** returns to it
+after dragging back. If no new candle has arrived for three minutes, or the server stops
+answering, the chip reads **Stale** in place of **Live**. **Open chart** shows the dashboard's full chart for the stock at the
+clock's minute. The stock panel on the dashboard has an **Add to Watchlist** button.
+`GET /api/watchlist?day=&symbols=A,B` serves a session, `GET /api/watchlist/days` the
+sessions, `GET` / `POST /api/watchlist/list` the saved list (migration `008_watchlist.sql`).
+Nothing on the page places an order or sends a message.
 
 ## 11. Screens (daily-timeframe filters)
 
@@ -283,8 +286,7 @@ below yesterday's close, red week and month, SMA20 < SMA40 < SMA60, volume 1.25�
 Sides are `{"d": N, "field": open|high|low|close|volume|range}` (N days ago, 0 = today),
 `{"w": N, ...}` weeks, `{"m": N, ...}` months, with optional `"sma": n` and `"mul": x`, or
 `{"number": x}`. The **Patterns** tab has a `screen:` selector that limits the rows to the
-stocks passing the chosen screen at the slider minute, and the **Watch** tab's `Screen`
-group loads those stocks onto the board. `GET /api/screens` lists them; `GET
+stocks passing the chosen screen at the slider minute. `GET /api/screens` lists them; `GET
 /api/screen/S0101?day&at` returns the passing symbols (cached a minute live, a week settled).
 Daily history comes from `candles_1d` (backfill), so a screen needs the backfill to have run.
 
