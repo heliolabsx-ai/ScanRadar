@@ -15,6 +15,7 @@ import trades as tr
 import alarms as alm
 import inside_open as iop
 import practice as prc
+import watchlist as wl
 import watch as wt
 import screens as sc
 from core.patterns import detector_hash
@@ -691,6 +692,82 @@ async def inside_open_day(day: str):
         raw = await asyncio.get_running_loop().run_in_executor(None, q)
         if settled:
             await R.set(key, raw, ex=600)
+    return Response(content=raw, media_type="application/json")
+
+
+# ---------- Watchlist page ----------
+@app.get("/api/watchlist/days")
+async def watchlist_days():
+    """The sessions the Watchlist page offers: the last few as chips with their alarms and patterns, and every stored session."""
+    now = dt.datetime.now(IST)
+    # the settled days whose preparation is complete: only their boards and counts are kept (six sessions fit in three weeks)
+    cand = [now.date() - dt.timedelta(days=i) for i in range(22)]
+    flags = await asyncio.gather(*[R.exists(f"{k}:{d}") for d in cand for k in ("tradesdone", "prep")])
+    done = {d for i, d in enumerate(cand) if flags[2 * i] and not flags[2 * i + 1]}
+
+    def q():
+        with connect() as con:
+            return wl.days_body(con, now, done)
+    return await asyncio.get_running_loop().run_in_executor(None, q)
+
+
+@app.get("/api/watchlist/list")
+async def watchlist_list():
+    """The saved list: {items: [{s, on}], rev, set}. One list for every browser."""
+    def q():
+        with connect() as con:
+            return wl.get_list(con)
+    return await asyncio.get_running_loop().run_in_executor(None, q)
+
+
+@app.post("/api/watchlist/list")
+async def watchlist_list_change(body: dict):
+    """One change to the saved list ({op: add | remove | show | hide | all | seed, ...}); answers the list as stored."""
+    def work():
+        with connect() as con:
+            out = wl.save_list(con, body)
+            con.commit()
+            return out
+    try:
+        return await asyncio.get_running_loop().run_in_executor(None, work)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/watchlist")
+async def watchlist_day(day: str, symbols: str = ""):
+    """One session for the Watchlist page to replay: the asked stocks with their bars, levels, usual move, board rows,
+    pattern lifecycles and records, and the day's own parts (columns, latest alarms, the stock list for the search).
+    A settled day that is not prepared yet says `pending` and is prepared, as on /api/alarms; a live day is read fresh
+    (the page asks again every 15 seconds)."""
+    now = dt.datetime.now(IST)
+    try:
+        d = dt.date.fromisoformat(day)
+    except ValueError:
+        raise HTTPException(400, "day must be YYYY-MM-DD")
+    if d > now.date():
+        raise HTTPException(400, f"{d} has not happened yet")
+    try:
+        syms = wl.parse_symbols(symbols)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    settled = rp.day_is_settled(d, now)
+    preparing = settled and bool(await R.exists(f"prep:{d}"))
+    backfilled = not settled or bool(await R.exists(f"tradesdone:{d}"))
+    patdone = not settled or bool(await R.exists(f"patdone:{d}:{detector_hash()}"))
+    try:
+        st = await _pattern_stats_cached()
+    except Exception:  # noqa: BLE001
+        st = {}
+
+    def q():
+        with connect() as con:
+            need = wl.needs_prepare(con, d, now, settled=settled, backfilled=backfilled, patdone=patdone)
+            body = wl.day_body(con, d, syms, now, st, pending=need or preparing)
+            return need, json.dumps(body, separators=(",", ":"), default=float)
+    need, raw = await asyncio.get_running_loop().run_in_executor(None, q)
+    if need:
+        await _kick_prepare(d)
     return Response(content=raw, media_type="application/json")
 
 
