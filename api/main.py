@@ -734,6 +734,27 @@ async def watchlist_list_change(body: dict):
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/watchlist/bars")
+async def watchlist_bars(day: str, tf: str = "", symbols: str = ""):
+    """The sessions before `day` in 15- or 75-minute candles, for the Watchlist chart's bigger candle sizes:
+    {day, tf, n (candles in a session), sessions (oldest first), bars: {symbol: [[o, h, l, c, v] | null, ...]}, missing}."""
+    try:
+        d = dt.date.fromisoformat(day)
+    except ValueError:
+        raise HTTPException(400, "day must be YYYY-MM-DD")
+    if d > dt.datetime.now(IST).date():
+        raise HTTPException(400, f"{d} has not happened yet")
+    try:
+        syms, size = wl.parse_symbols(symbols), wl.parse_tf(tf)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    def q():
+        with connect() as con:
+            return wl.tf_body(con, d, syms, size)
+    return await asyncio.get_running_loop().run_in_executor(None, q)
+
+
 @app.get("/api/watchlist")
 async def watchlist_day(day: str, symbols: str = ""):
     """One session for the Watchlist page to replay: the asked stocks with their bars, levels, usual move, board rows,

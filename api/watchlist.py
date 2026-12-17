@@ -26,6 +26,7 @@ USUAL_WINDOW = 30            # stored sessions read to find the last USUAL_N usa
 HIST_DAYS = 20               # sessions of a stock's own record with each system
 MAX_SYMBOLS = 60             # stocks in one request, and on the saved list
 CHIPS = 6                    # sessions offered as chips, newest first
+TF_SESSIONS = {15: 4, 75: 19}            # candle size in minutes -> the stored sessions before the day its chart shows
 SCANS = ("PDH break", "PDL break", "PDH fade", "PDL fade", "Inside open long", "Inside open short", "B0101", "PDL 10:05 short")
 BREAKS = (("PDH break", "PDH fade"), ("PDL break", "PDL fade"))
 BREAK_COLS = ("pdh_brk", "pdl_brk")
@@ -132,6 +133,33 @@ def fill(bars, poi) -> dict | None:
 def prev5(f: dict) -> list:
     """A filled session as 75 five-minute bars [high, low, close]: what the page's market structure reads of yesterday."""
     return [[max(f["h"][i:i + 5]), min(f["l"][i:i + 5]), f["c"][i + 4]] for i in range(0, END, 5)]
+
+
+def buckets(bars, tf: int) -> list:
+    """`bars`: (minute, open, high, low, close[, volume]) of one session as stored. The session in candles of `tf`
+    minutes from 09:15: END // tf slots, each [open, high, low, close, volume], or None where no minute of the candle
+    is stored (a backfilled day ends at 15:14, so its last 15-minute candle is empty)."""
+    out: list = [None] * (END // tf)
+    for b in sorted(bars, key=lambda x: x[0]):
+        m = b[0]
+        if not 0 <= m < END:
+            continue
+        o, h, l, c = float(b[1]), float(b[2]), float(b[3]), float(b[4])
+        v = int(b[5] or 0) if len(b) > 5 else 0
+        slot = out[m // tf]
+        if slot is None:
+            out[m // tf] = [o, h, l, c, v]
+        else:
+            slot[1], slot[2], slot[3], slot[4] = max(slot[1], h), min(slot[2], l), c, slot[4] + v
+    return out
+
+
+def parse_tf(text) -> int:
+    """'15' -> 15: a candle size whose chart shows earlier sessions. ValueError names `tf`."""
+    s = str("" if text is None else text).strip()
+    if s.isdigit() and int(s) in TF_SESSIONS:
+        return int(s)
+    raise ValueError("tf: the candle size must be " + " or ".join(str(k) for k in TF_SESSIONS))
 
 
 def sector(ref: dict) -> str:
@@ -436,8 +464,46 @@ def before(by_day: dict, days: list[dt.date]) -> dict:
     return {**usual(pairs), "prev": prev5(f) if f else []}
 
 
+def before_tf(by_day: dict, days: list[dt.date]) -> dict:
+    """`by_day`: {date: [(minute, o, h, l, c[, v])]} of one stock, `days`: the stored sessions before the day, newest
+    first. {candle size: {date: that session in candles of the size}} for the newest TF_SESSIONS[size] sessions: what
+    the page's chart shows to the left of the day. A session without a bar, or with a price of zero, is left out."""
+    out: dict = {}
+    for tf, n in TF_SESSIONS.items():
+        keep: dict = {}
+        for d in days[:n]:
+            b = by_day.get(d) or []
+            if not b or min(min(x[1:5]) for x in b) <= 0:
+                continue
+            got = buckets(b, tf)
+            if any(x is not None for x in got):
+                keep[d.isoformat()] = got
+        out[tf] = keep
+    return out
+
+
+def tf_view(past: dict, days: list[dt.date], tf: int) -> dict:
+    """`past`: {symbol: what _before() keeps}, `days`: the sessions the chart shows before the day. Every stock on the
+    same sessions, oldest first: `bars[symbol]` = one slot per candle, session after session, None for a candle (or a
+    whole session) the stock has no bar in. A stock without a bar in any of them comes back in `missing`."""
+    want = [d.isoformat() for d in sorted(days)]
+    n = END // tf
+    bars: dict = {}
+    missing: list = []
+    for s, p in past.items():
+        by = ((p or {}).get("tf") or {}).get(tf) or {}
+        if not any(d in by for d in want):
+            missing.append(s)
+            continue
+        row: list = []
+        for d in want:
+            row.extend(by.get(d) or [None] * n)
+        bars[s] = row
+    return {"sessions": want, "bars": bars, "missing": missing}
+
+
 def _before(con, day: dt.date, syms: list[str]) -> dict:
-    """{symbol: {U, F, hu, hd, prev}} from the candles of the sessions before `day`; kept an hour per stock and day.
+    """{symbol: {U, F, hu, hd, prev, tf}} from the candles of the sessions before `day`; kept an hour per stock and day.
     Read _BEFORE_CHUNK stocks at a time and by one request at a time: sixty stocks are 675,000 one-minute rows, which
     read in one go held a few hundred MB on the small server."""
     out = {s: hit for s in syms if (hit := _memo_get(("before", s, day))) is not None}
@@ -460,17 +526,17 @@ def _before(con, day: dt.date, syms: list[str]) -> dict:
             got: dict = {s: {} for s in part}
             if days:
                 with con.cursor() as cur:
-                    cur.execute("SELECT symbol, ts, open, high, low, close FROM candles_1m WHERE symbol = ANY(%s) AND ts >= %s AND ts < %s "
+                    cur.execute("SELECT symbol, ts, open, high, low, close, volume FROM candles_1m WHERE symbol = ANY(%s) AND ts >= %s AND ts < %s "
                                 "ORDER BY symbol, ts", (part, _session(days[-1])[0], dt.datetime.combine(day, dt.time(0), IST)))
-                    for s, ts, o, h, l, c in cur.fetchall():
+                    for s, ts, o, h, l, c, v in cur.fetchall():
                         if o is None or h is None or l is None or c is None:
                             continue
                         t = ts.astimezone(IST)
                         m = t.hour * 60 + t.minute - 555
                         if 0 <= m < END and t.date() in want:
-                            got[s].setdefault(t.date(), []).append((m, o, h, l, c))
+                            got[s].setdefault(t.date(), []).append((m, o, h, l, c, v))
             for s in part:
-                out[s] = _memo_put(("before", s, day), before(got[s], days), 3600)
+                out[s] = _memo_put(("before", s, day), {**before(got[s], days), "tf": before_tf(got[s], days)}, 3600)
     return out
 
 
@@ -609,6 +675,15 @@ def day_body(con, day: dt.date, symbols: list[str], now: dt.datetime, stats: dic
                     cols=bd["cols"], board=bd["rows"], stocks=stocks, missing=[s for s in symbols if s not in have],
                     patterns=_patterns(con, day, have, stats), why={s: why[s] for s in symbols if s in why},
                     hist=_hist(con, day, have), n_patterns=bd["n_patterns"], list_rev=_list_rev(con))
+
+
+def tf_body(con, day: dt.date, symbols: list[str], tf: int) -> dict:
+    """GET /api/watchlist/bars?day=&symbols=&tf=: the sessions before `day` in candles of `tf` minutes, for the chart's
+    15-minute and 75-minute views (the day itself is cut into candles by the page, at its own clock). They come from
+    what the day's answer already read for the usual move, so a stock that is on the page costs no new query."""
+    days = _sessions_before(con, day)[:TF_SESSIONS[tf]]
+    past = _before(con, day, symbols) if symbols else {}
+    return {"day": day.isoformat(), "tf": tf, "n": END // tf, **tf_view({s: past.get(s) or {} for s in symbols}, days, tf)}
 
 
 def days_body(con, now: dt.datetime, done=frozenset()) -> dict:

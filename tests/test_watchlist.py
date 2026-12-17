@@ -550,3 +550,104 @@ def test_the_history_of_a_long_list_is_read_a_few_stocks_at_a_time_and_then_kept
     db.asked.clear()
     assert sorted(wl._before(db, DAY, syms + ["NEW"])) == sorted(syms + ["NEW"])
     assert db.asked == [["NEW"]]
+
+
+# ---------- earlier sessions in bigger candles: the chart's 15-minute and 75-minute views ----------
+def test_buckets_cut_a_session_into_candles_from_0915():
+    bars = [(m, 100 + m, 101 + m, 99 + m, 100.5 + m, 10) for m in range(375)]
+    b = wl.buckets(bars, 15)
+    assert len(b) == 25
+    assert b[0] == [100, 115, 99, 114.5, 150]          # the open of 09:15, the highest high, the lowest low, the close of 09:29, the volume added up
+    assert b[24] == [460, 475, 459, 474.5, 150]        # 15:15 to 15:30
+    b75 = wl.buckets(bars, 75)
+    assert len(b75) == 5 and b75[1] == [175, 250, 174, 249.5, 750]      # 10:30 to 11:45
+
+
+def test_buckets_leave_a_candle_without_a_stored_minute_empty():
+    bars = [(m, 50, 51, 49, 50, 5) for m in range(360)]               # a backfilled day: Kite's equity minute bars end 15:14
+    b = wl.buckets(bars, 15)
+    assert b[23] == [50, 51, 49, 50, 75] and b[24] is None
+    assert wl.buckets(bars, 75)[4] == [50, 51, 49, 50, 300]           # 14:15 to 15:14: the sixty minutes that are stored
+    assert wl.buckets([], 75) == [None] * 5
+
+
+def test_buckets_go_by_the_minute_not_by_the_order_of_the_rows_and_do_without_a_volume():
+    bars = [(20, 12, 13, 11, 12.5), (-3, 1, 1, 1, 1), (15, 10, 11, 9, 10.5), (375, 99, 99, 99, 99)]
+    b = wl.buckets(bars, 15)
+    assert b[0] is None and b[1] == [10, 13, 9, 12.5, 0] and b[24] is None
+
+
+def test_parse_tf_takes_the_two_sizes_that_show_earlier_sessions():
+    assert wl.parse_tf("15") == 15 and wl.parse_tf(75) == 75
+    for bad in ("", "5", "30", "abc", None, "15.5"):
+        with pytest.raises(ValueError, match="tf"):
+            wl.parse_tf(bad)
+
+
+def flat(px, vol=7):
+    return [(m, px, px + 1, px - 1, px, vol) for m in range(375)]
+
+
+def test_before_tf_keeps_the_last_4_sessions_in_15_minute_candles_and_the_last_19_in_75_minute_ones():
+    days = [DAY - dt.timedelta(days=i) for i in range(1, 26)]                 # 25 sessions, newest first
+    by_day = {d: flat(100 + i) for i, d in enumerate(days)}
+    tf = wl.before_tf(by_day, days)
+    assert sorted(tf[15]) == sorted(d.isoformat() for d in days[:4])
+    assert sorted(tf[75]) == sorted(d.isoformat() for d in days[:19])
+    assert tf[15][days[0].isoformat()][0] == [100, 101, 99, 100, 105] and len(tf[15][days[0].isoformat()]) == 25
+    assert tf[75][days[18].isoformat()][4] == [118, 119, 117, 118, 525] and len(tf[75][days[18].isoformat()]) == 5
+
+
+def test_before_tf_leaves_out_a_session_without_a_bar_and_one_with_a_price_of_zero():
+    days = [DAY - dt.timedelta(days=i) for i in range(1, 4)]
+    by_day = {days[0]: flat(100), days[2]: [(m, 0.0, 0.0, 0.0, 0.0, 0) for m in range(375)]}
+    tf = wl.before_tf(by_day, days)
+    assert list(tf[15]) == [days[0].isoformat()] and list(tf[75]) == [days[0].isoformat()]
+    assert wl.before_tf({}, []) == {15: {}, 75: {}}
+
+
+def test_the_chart_answer_lines_every_stock_up_on_the_same_sessions_oldest_first():
+    d1, d2, d3 = (DAY - dt.timedelta(days=i) for i in (1, 2, 3))             # d1 = the session just before the day
+    a1, a2, a3, b1 = ([[float(k), k + 1.0, k - 1.0, float(k), 5]] * 25 for k in (11, 12, 13, 21))
+    past = {"AAA": {"tf": {15: {d1.isoformat(): a1, d2.isoformat(): a2, d3.isoformat(): a3}}},
+            "BBB": {"tf": {15: {d1.isoformat(): b1}}},
+            "CCC": {"tf": {15: {}}}, "OLD": {"U": None}}
+    v = wl.tf_view(past, [d1, d2, d3], 15)
+    assert v["sessions"] == [d3.isoformat(), d2.isoformat(), d1.isoformat()]
+    assert v["bars"]["AAA"] == a3 + a2 + a1
+    assert v["bars"]["BBB"] == [None] * 50 + b1                              # no bar in the two older sessions: empty candles keep its place
+    assert sorted(v["bars"]) == ["AAA", "BBB"] and v["missing"] == ["CCC", "OLD"]
+
+
+def test_the_chart_answer_holds_only_the_sessions_of_its_size(monkeypatch, memo):
+    days = [DAY - dt.timedelta(days=i) for i in range(1, 31)]
+    monkeypatch.setattr(wl, "_sessions_before", lambda con, day: days)
+    monkeypatch.setattr(wl, "_before", lambda con, day, syms: {s: {"tf": wl.before_tf({d: flat(200) for d in days}, days)} for s in syms})
+    b = wl.tf_body(None, DAY, ["AAA", "BBB"], 75)
+    assert (b["day"], b["tf"], b["n"]) == ("2026-12-11", 75, 5)
+    assert b["sessions"] == [d.isoformat() for d in reversed(days[:19])] and len(b["bars"]["AAA"]) == 95 and b["missing"] == []
+    b = wl.tf_body(None, DAY, ["AAA"], 15)
+    assert (b["n"], len(b["sessions"]), len(b["bars"]["AAA"])) == (25, 4, 100)
+    assert wl.tf_body(None, DAY, [], 15)["bars"] == {}
+
+
+class RowsDB(BarsDB):
+    """candles_1m with rows: the history read must ask for the volume, and gets it."""
+    def __init__(self, rows):
+        super().__init__()
+        self.rows = rows
+
+    def fetchall(self): return list(self.rows)
+
+    def execute(self, sql, args=()):
+        assert "volume" in sql
+        super().execute(sql, args)
+
+
+def test_the_history_read_keeps_the_bigger_candles_with_their_volume(monkeypatch, memo):
+    prev = dt.date(2026, 12, 10)
+    monkeypatch.setattr(wl, "_sessions_before", lambda con, day: [prev])
+    rows = [("AAA", T("09:15", prev) + dt.timedelta(minutes=m), 100.0, 101.0, 99.0, 100.0, 20) for m in range(375)]
+    out = wl._before(RowsDB(rows), DAY, ["AAA"])
+    assert out["AAA"]["tf"][75][prev.isoformat()][0] == [100.0, 101.0, 99.0, 100.0, 1500]
+    assert len(out["AAA"]["prev"]) == 75 and out["AAA"]["U"] is None        # what the day's own answer reads is still there
