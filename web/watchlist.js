@@ -270,18 +270,67 @@
     return a;
   }
 
-  // The day in 5-minute bars up to the clock. The forming minute moves the last bar; volume counts complete minutes only.
-  function bars5(S, sn) {
+  // The day in candles of `tf` minutes from 09:15, up to the clock (5 = the chart's own bars). The forming minute moves
+  // the last candle; volume counts complete minutes only.
+  function barsTf(S, sn, tf) {
     const k = sn.k, out = [], last = Math.min(k, END - 1);
-    for (let j = 0; j * 5 <= last; j++) {
-      const a = j * 5; let hi = -Infinity, lo = Infinity, c = S.o[a], v = 0, n = 0;
-      for (let i = a; i < a + 5 && i < END; i++) {
+    for (let j = 0; j * tf <= last; j++) {
+      const a = j * tf; let hi = -Infinity, lo = Infinity, c = S.o[a], v = 0, n = 0;
+      for (let i = a; i < a + tf && i < END; i++) {
         if (i < k) { hi = Math.max(hi, S.h[i]); lo = Math.min(lo, S.l[i]); c = S.c[i]; v += S.v[i] || 0; n++; }
         else if (i === k) { hi = Math.max(hi, S.o[i], sn.px); lo = Math.min(lo, S.o[i], sn.px); c = sn.px; n++; }
       }
       if (n) out.push({ j, o: S.o[a], h: hi, l: lo, c, v });
     }
     return out;
+  }
+  const bars5 = (S, sn) => barsTf(S, sn, 5);
+
+  // ---------- candle sizes: the chart in 5-, 15- or 75-minute candles ----------
+  // 5 = the day alone, as the chart always was. A bigger candle says little about one day (25 or 5 candles), so its chart
+  // also shows stored sessions before the day: up to TF_DAYS of them, fewer on a narrow chart (a candle keeps SLOT_MIN px;
+  // the session before the day is there however narrow the chart).
+  const TFS = [5, 15, 75], TF_DAYS = { 5: 0, 15: 4, 75: 19 }, SLOT_MIN = 3.6;
+  const tfOf = v => (TFS.includes(+v) ? +v : 5);
+  // The minutes of the day the chart gives room to: the 5-minute chart's rule (two hours at least, 25 minutes ahead of the
+  // clock), and never less than the candle that is forming needs.
+  const tfSpan = (tf, k) => Math.min(END, Math.max(120, k + 25, (Math.floor(Math.min(k, END - 1) / tf) + 1) * tf));
+  // Earlier sessions on a chart `pw` px wide when `have` are stored.
+  function tfFit(tf, pw, have) {
+    const cap = Math.min(TF_DAYS[tf] || 0, have || 0); if (!cap) return 0;
+    return Math.max(1, Math.min(cap, Math.floor(pw / (SLOT_MIN * END / tf)) - 1));
+  }
+  // The time axis with `ns` earlier sessions left of the day. A minute counts from the day's 09:15, so an earlier session
+  // has negative minutes (END a session, the gap of the night left out). X = where a minute is; at = the candle under
+  // an x: {s: the earlier session, 0 the oldest shown, or null for the day; j: the candle in it}.
+  function tfAxis(tf, ns, span, pL, pw) {
+    const off = ns * END, total = off + span;
+    return { off, total, X: m => pL + (off + m) / total * pw,
+      at: x => { const m = (x - pL) / pw * total - off; if (m >= 0) return { s: null, j: Math.floor(m / tf) };
+        const q = m + off, s = Math.floor(q / END); return { s, j: Math.floor((q - s * END) / tf) }; } };
+  }
+  // The server's slots ([open, high, low, close, volume] or null, session after session, oldest first) as the candles of
+  // the newest `ns` sessions, with the range and the biggest volume they add to the chart.
+  function histBars(slots, tf, ns) {
+    const n = END / tf, out = { bars: [], lo: Infinity, hi: -Infinity, vmax: 0 }; if (!slots || !ns) return out;
+    const first = slots.length - ns * n;
+    for (let i = Math.max(0, first); i < slots.length; i++) {
+      const q = slots[i]; if (!q) continue;
+      const r = i - first, s = Math.floor(r / n), j = r - s * n;
+      out.bars.push({ m0: (s - ns) * END + j * tf, s, j, o: q[0], h: q[1], l: q[2], c: q[3], v: q[4] || 0 });
+      out.lo = Math.min(out.lo, q[2]); out.hi = Math.max(out.hi, q[1]); out.vmax = Math.max(out.vmax, q[4] || 0);
+    }
+    return out;
+  }
+  // A date under every `n`-th session, so two labels `tw` px wide never meet on sessions `sw` px wide.
+  const labelEvery = (sw, tw) => Math.max(1, Math.ceil((tw + 10) / sw));
+  // The chart's top line beside the candle-size buttons. `segs`: what could be said, in reading order, each {id, w: its
+  // width in px, rank}; `room`: the px there are, two of them `gap` apart. The ids that stay: the highest rank first, and
+  // each one after it only when it still fits, so a short one keeps its place when a longer, more needed one had to go.
+  function topFit(segs, room, gap = 10) {
+    const keep = new Set(); let used = 0;
+    segs.slice().sort((a, b) => b.rank - a.rank).forEach(g => { const add = g.w + (keep.size ? gap : 0); if (used + add <= room) { keep.add(g.id); used += add; } });
+    return keep;
   }
 
   // ---- the day's story of one stock, every line with its minute; the page shows the lines up to the clock ----
@@ -412,6 +461,6 @@
   }
 
   root.ScanWL = { END, OPEN, hhmm, mins, fmt, sg, mult, esc, KIND, SHORT, COLS, DONE, digits, prep, within, at, oiLabel, merge, board, trade, asTrade, patResult, patTrade,
-    patRow, patState, tradeCell, lineCell, fadeCell, ioCell, patCell, usualCell, cells, others, tickets, bars5, axis, story, record, words, ladder,
+    patRow, patState, tradeCell, lineCell, fadeCell, ioCell, patCell, usualCell, cells, others, tickets, bars5, barsTf, TFS, TF_DAYS, tfOf, tfSpan, tfFit, tfAxis, histBars, labelEvery, topFit, axis, story, record, words, ladder,
     edge, stale, ioWait, dayLabel, norm, search, latest, LIST_MAX, listOp, seed, rowSig, patNote };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

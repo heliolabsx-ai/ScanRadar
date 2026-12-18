@@ -20,6 +20,10 @@
   const LOADING = new Set(), FAILED = {};
   let t = 0, playing = false, speed = 1, lastTs = 0, dirty = true, quiet = true, lastT = -1, lastK = -1, lastSlow = 0, lastCv = 0, paintedT = -99, loadSeq = 0;
   let CHARTS = true; try { CHARTS = localStorage.getItem('wl.charts') !== '0'; } catch (e) { }      // the chart and the entry & exit list under every row
+  let TF = 5; try { TF = W.tfOf(localStorage.getItem('wl.tf')); } catch (e) { }                    // the candle size of every chart: 5, 15 or 75 minutes
+  // Earlier sessions for the 15- and 75-minute candles, per day and size ('2026-12-17|15'): the sessions (oldest first), each
+  // stock's slots, the stocks without any (none), those asked for now (asking), and when the last request failed.
+  const HIST = {}, WANT = new Set(); let TFE = 0;
 
   // ---------- data ----------
   const patience = () => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(60000) : undefined;      // a request that never answers must not hold the polling for good
@@ -84,6 +88,53 @@
     const bars = (D.prev[S.s] || []).slice();
     for (let i = 0; i < j; i++) { let h = -Infinity, l = Infinity; for (let m = i * 5; m < i * 5 + 5; m++) { h = Math.max(h, S.h[m]); l = Math.min(l, S.l[m]); } bars.push({ h, l, c: S.c[i * 5 + 4] }); }
     const r = ST.structure(bars, 3); SC[S.s] = { j, r }; return r;
+  }
+
+  // ---------- candle sizes ----------
+  // What the chart of `s` has of earlier sessions at the size on show. null: the 5-minute chart, the day alone. Else a
+  // state: ok (its slots), none (nothing stored before the day), wait (asked for with the next loadHist) or fail (the
+  // last request failed: the day is shown alone until one succeeds).
+  function histOf(s) {
+    if (TF === 5 || !D) return null;
+    const h = HIST[D.day + '|' + TF];
+    if (h && h.bars[s]) return { state: 'ok', sessions: h.sessions, slots: h.bars[s], h };
+    if (h && h.none.has(s)) return { state: 'none' };
+    WANT.add(s);
+    return { state: h && h.bad.has(s) ? 'fail' : 'wait', sessions: h && h.sessions };      // 'fail' only for a stock a failed request asked for
+  }
+  // The candles of the newest `ns` earlier sessions of a stock, built once per width of chart.
+  function histList(H, s, ns) {
+    const c = H.h.cache[s]; if (c && c.ns === ns) return c;
+    const hb = W.histBars(H.slots, H.h.tf, ns), n = END / H.h.tf; hb.ns = ns; hb.map = {}; hb.bars.forEach(b => { hb.map[b.s * n + b.j] = b; });
+    return (H.h.cache[s] = hb);
+  }
+  // One request for every chart that drew without its earlier sessions. A failure waits (5 s, then longer, a minute at most);
+  // a request the server refuses is not sent again.
+  async function loadHist() {
+    const d = D; if (!d || TF === 5) { WANT.clear(); return; }
+    const key = d.day + '|' + TF, h = HIST[key] || (HIST[key] = { tf: TF, sessions: null, bars: {}, cache: {}, none: new Set(), asking: new Set(), bad: new Set(), fails: 0, failed: 0 });
+    if (h.fails && Date.now() - h.failed < Math.min(60000, 5000 * Math.pow(2, h.fails - 1))) return;
+    const need = [...WANT].filter(s => d.S[s] && !h.bars[s] && !h.none.has(s) && !h.asking.has(s)).slice(0, W.LIST_MAX); WANT.clear();
+    if (!need.length) return;
+    need.forEach(s => h.asking.add(s));
+    try {
+      const b = await api(`/api/watchlist/bars?day=${encodeURIComponent(d.day)}&tf=${h.tf}&symbols=${encodeURIComponent(need.join(','))}`), ses = b.sessions || [];
+      if (h.sessions && h.sessions.join() !== ses.join()) { h.bars = {}; h.cache = {}; h.none = new Set(); }      // the stored sessions moved: every stock is read again on the new ones
+      h.sessions = ses; Object.keys(b.bars || {}).forEach(s => { h.bars[s] = b.bars[s]; delete h.cache[s]; });
+      need.forEach(s => { if (!h.bars[s]) h.none.add(s); }); h.fails = 0; h.bad.clear();
+    } catch (e) { if (e.status === 400) need.forEach(s => h.none.add(s)); else { h.fails++; h.failed = Date.now(); need.forEach(s => h.bad.add(s)); } }
+    finally { need.forEach(s => h.asking.delete(s)); dirty = true; quiet = true; }
+  }
+  const tfTitle = v => v === 5 ? '5-minute candles: the day' : `${v}-minute candles: the day and up to ${W.TF_DAYS[v]} sessions before it`;
+  const chartLabel = s => `${s}: ${TF}-minute chart with every entry and exit`;
+  function setTF(v) {
+    v = W.tfOf(v); if (v === TF) return;
+    TF = v; try { localStorage.setItem('wl.tf', String(v)); } catch (e) { }
+    WANT.clear();
+    document.querySelectorAll('.tfs button').forEach(b => { const on = +b.dataset.tf === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    Object.keys(NODES).forEach(s => { if (NODES[s].ch) NODES[s].ch.setAttribute('aria-label', chartLabel(s)); });
+    const box = $('rows'); box.classList.add('sw'); requestAnimationFrame(() => requestAnimationFrame(() => box.classList.remove('sw')));      // the new candles fade in
+    dirty = true; quiet = true;
   }
 
   // ---------- the saved list: the server's, shown at once on a change and sent in order ----------
@@ -221,7 +272,7 @@
     const C = D ? colors() : null;
     for (const s of HOV) { const n = NODES[s], S = D && D.S[s]; if (!n || !n.ch || !S || !(CHARTS || OPEN.has(s))) continue;
       const sn = W.at(S, t), E = D.E[s]; drawChart(n.ch, S, sn, E, W.tickets(S, sn, E, D.io), n.cur, n.hover, C); }
-    HOV.clear();
+    HOV.clear(); if (WANT.size) loadHist();
   }
   function slow(k, ts, force) {
     if (!D) return;
@@ -236,6 +287,7 @@
       if (CHARTS || OPEN.has(it.s)) { const E = D.E[it.s], tks = W.tickets(S, sn, E, D.io); zEE(n, S, sn, tks, k); if (doCv) drawChart(n.ch, S, sn, E, tks, n.cur, n.hover, C); }
       if (OPEN.has(it.s) && n.card) paintCard(n, S, sn, c, k, doCv, C);
     }
+    if (WANT.size) loadHist();
   }
   // What a stock is doing now, for the row's edge and the chip's dot: an open trade (its side) or something forming.
   function moodOf(c) {
@@ -330,7 +382,8 @@
     st.innerHTML = `<div class="gr" role="button" tabindex="0" aria-expanded="false"><div class="c0"><div class="sy"><b>${esc(s)}</b><span>${esc(S.sec || '')}</span><i>▾</i></div><div class="px mono"></div><canvas class="spk"></canvas><div class="pc mono"></div></div>`
       + W.COLS.map(c => c[0] === 'um' ? `<div class="cl" data-c="um"><span class="lb">${c[1]}</span><span class="ur"><span class="w"></span><span class="g2 u"><i></i></span></span><span class="ur"><span class="w w2"></span><span class="g2 dn"><i></i></span></span><span class="d"></span></div>`
         : `<div class="cl" data-c="${c[0]}"><span class="lb">${c[1]}</span><span class="w"></span><span class="d"></span></div>`).join('') + '</div>'
-      + `<div class="vis"><div class="cw" data-chart="1" title="Open the site's full chart of ${esc(s)}"><canvas class="cvs" aria-label="${esc(s)}: 5-minute chart with every entry and exit"></canvas><span class="cx" aria-hidden="true">⤢</span></div><div class="ee"></div></div>`
+      + `<div class="vis"><div class="cw" data-chart="1" title="Open the site's full chart of ${esc(s)}"><canvas class="cvs" aria-label="${esc(chartLabel(s))}"></canvas><span class="cx" aria-hidden="true">⤢</span>`
+      + `<div class="tfs" role="group" aria-label="Candle size">${W.TFS.map(v => `<button type="button" data-tf="${v}"${v === TF ? ' class="on"' : ''} aria-pressed="${v === TF}" title="${tfTitle(v)}">${v}m</button>`).join('')}</div></div><div class="ee"></div></div>`
       + '<div class="cbx"></div>';
     const n = { st, state, gr: st.firstChild, cbx: st.lastChild, px: st.querySelector('.px'), pc: st.querySelector('.c0 .pc'), spk: st.querySelector('.spk'), cells: {}, card: null,
       ch: st.querySelector('.cvs'), ee: st.querySelector('.ee'), sel: null, cur: null, more: false, hover: null, tkey: null };
@@ -652,19 +705,31 @@
   function halo(x, text, X, Y, col, bg) { x.save(); x.lineWidth = 3.5; x.lineJoin = 'round'; x.strokeStyle = bg; x.strokeText(text, X, Y); x.restore(); x.fillStyle = col; x.fillText(text, X, Y); }
   // A few words on a plate of the chart's own colour, so no line runs through them.
   function plate(x, text, X, Y, col, bg) { const w = x.measureText(text).width; x.save(); x.globalAlpha = .88; x.fillStyle = bg; rr(x, X - 4, Y - 7.5, w + 8, 15, 4); x.fill(); x.restore(); x.fillStyle = col; x.fillText(text, X, Y + .5); }
-  // The day in 5-minute candles with volume, VWAP, yesterday's lines and the usual high and low still ahead; every entry and
-  // exit so far; and the ticket that is open in the list in full: its entry, stop and target lines, the risk and the reward
-  // shaded from the entry to the exit (or to now), or, for a plan still waiting, where its stop and target would be.
+  // Where the candle-size buttons over the chart's top left corner end, measured once per width of chart.
+  function tfBox(cv) {
+    const key = cv.clientWidth + '|' + TFE;
+    if (cv._tk !== key) { const el = cv.parentNode.querySelector('.tfs'); cv._tk = key; cv._tb = el && el.offsetWidth ? { r: el.offsetLeft + el.offsetWidth, b: el.offsetTop + el.offsetHeight } : { r: 0, b: 0 }; }
+    return cv._tb;
+  }
+  // The day in candles of the size on show (5, 15 or 75 minutes) with volume, VWAP, yesterday's lines and the usual high and
+  // low still ahead; for the two bigger sizes the stored sessions before the day to its left; every entry and exit so far;
+  // and the ticket that is open in the list in full: its entry, stop and target lines, the risk and the reward shaded from
+  // the entry to the exit (or to now), or, for a plan still waiting, where its stop and target would be.
   function drawChart(cv, S, sn, E, tks, cur, hover, C) {
-    const f = fit(cv); if (!f) return; const { x, w, h } = f, k = sn.k, bars = W.bars5(S, sn), slim = w < 430;
-    const pL = 6, pR = slim ? 70 : 124, pT = 24, pB = 18, pw = w - pL - pR, ph = h - pT - pB, vh = Math.round(ph * 0.14), prh = ph - vh - 6;
-    const span = Math.min(END, Math.max(120, k + 25)), now = Math.min(END, Math.max(t, k)), bg = C.panel2;
-    // What the price scale must show: the day's range, the lines near it, and the open ticket's own levels even when they are
+    const f = fit(cv); if (!f) return; const { x, w, h } = f, k = sn.k, tf = TF, bars = W.barsTf(S, sn, tf), slim = w < 430, ctl = tfBox(cv);
+    const pL = 6, pR = slim ? 70 : 124, pT = Math.max(24, ctl.b + 2), pB = 18, pw = w - pL - pR, ph = h - pT - pB, vh = Math.round(ph * 0.14), prh = ph - vh - 6;
+    // Earlier sessions (the bigger sizes only): as many as fit. While they are on their way the day already sits where it will
+    // be; when they cannot be read the day has the whole chart.
+    const H = histOf(S.s), ns = !H || H.state === 'none' || H.state === 'fail' ? 0 : W.tfFit(tf, pw, H.sessions ? H.sessions.length : W.TF_DAYS[tf]);
+    const hb = H && H.state === 'ok' && ns ? histList(H, S.s, ns) : null, days = hb ? H.sessions.slice(-ns) : null;
+    const span = W.tfSpan(tf, k), ax = W.tfAxis(tf, ns, span, pL, pw), now = Math.min(END, Math.max(t, k)), bg = C.panel2;
+    const vlo = hb ? Math.min(sn.lo, hb.lo) : sn.lo, vhi = hb ? Math.max(sn.hi, hb.hi) : sn.hi;      // the range of every candle on the chart
+    // What the price scale must show: the candles' range, the lines near it, and the open ticket's own levels even when they are
     // further away. A line too far to show without flattening the candles is named at the top or the bottom with an arrow.
-    const range = Math.max(sn.hi - sn.lo, sn.px * 0.002), band = Math.max(range * 0.7, sn.px * 0.008), wide = Math.max(range * 2.2, sn.px * 0.012);
+    const range = Math.max(vhi - vlo, sn.px * 0.002), band = Math.max(range * 0.7, sn.px * 0.008), wide = Math.max(range * 2.2, sn.px * 0.012);
     const trade = cur && cur.kind === 'trade' ? cur : null, plan = cur && cur.kind === 'wait' ? cur : null, lv = [], off = [];
     const add = (p, name, col, o) => { if (p == null || !isFinite(p)) return; o = Object.assign({ p, name, col }, o); const b = o.key ? wide : band;
-      (p <= sn.hi + b && p >= sn.lo - b ? lv : off).push(o); };
+      (p <= vhi + b && p >= vlo - b ? lv : off).push(o); };
     add(S.ph, 'PDH', C.bull); add(S.pl, 'PDL', C.bear); add(S.pc, 'PC', C.muted, { dash: [2, 3] });
     if (sn.uh != null && sn.uh > sn.px) add(sn.uh, 'U-HI', C.amber, { dash: [6, 3], stub: .8 });
     if (sn.ul != null && sn.ul < sn.px) add(sn.ul, 'U-LO', C.amber, { dash: [6, 3], stub: .8 });
@@ -672,13 +737,23 @@
       add(trade.entry, 'ENTRY', C.fg, { key: 1, from: trade.m, alpha: a }); add(trade.stop, 'STOP', C.bear, { key: 1, from: trade.m, dash: [4, 3], alpha: a }); add(trade.tgt, tn, C.bull, { key: 1, from: trade.m, dash: [4, 3], alpha: a }); }
     if (plan) { if (plan.what === 'neckline') add(plan.level, 'NECK', C.amber, { key: 1, stub: .62, dash: [4, 3] });
       add(plan.stop, 'STOP?', C.bear, { stub: .62, dash: [2, 3] }); add(plan.tgt, (plan.tl === 'T1' ? 'T1' : 'TGT') + '?', C.bull, { stub: .62, dash: [2, 3] }); }
-    let lo = sn.lo, hi = sn.hi; lv.forEach(l => { lo = Math.min(lo, l.p); hi = Math.max(hi, l.p); });
+    let lo = vlo, hi = vhi; lv.forEach(l => { lo = Math.min(lo, l.p); hi = Math.max(hi, l.p); });
     for (let i = off.length - 1; i >= 0; i--) if (off[i].p >= lo && off[i].p <= hi) lv.push(off.splice(i, 1)[0]);       // the scale reaches it anyway
     const pad = Math.max((hi - lo) * 0.07, sn.px * 0.0006); lo -= pad; hi += pad;
-    const X = m => pL + m / span * pw, Y = p => pT + (1 - (p - lo) / (hi - lo)) * prh, R = pL + pw, vTop = pT + prh + 6, vBot = pT + ph;
+    const X = ax.X, Y = p => pT + (1 - (p - lo) / (hi - lo)) * prh, R = pL + pw, vTop = pT + prh + 6, vBot = pT + ph;
     const pane = () => { x.beginPath(); x.rect(pL, pT - 1, pw, prh + 2); x.clip(); };
     x.font = `500 10px ${MONO}`; x.textBaseline = 'middle'; x.lineWidth = 1;
-    for (let m = 45; m < span; m += 60) { const gx = Math.round(X(m)) + .5; x.strokeStyle = C.line; x.beginPath(); x.moveTo(gx, pT); x.lineTo(gx, vBot); x.stroke(); x.fillStyle = C.muted; x.textAlign = 'center'; x.fillText(hhmm(m), X(m), h - 8); }
+    const hstep = pw / span * 60 < 34 ? 120 : 60;                              // a very narrow chart names every second hour
+    if (!ns) for (let m = 45; m < span; m += 60) { const gx = Math.round(X(m)) + .5; x.strokeStyle = C.line; x.beginPath(); x.moveTo(gx, pT); x.lineTo(gx, vBot); x.stroke(); if ((m - 45) % hstep) continue; x.fillStyle = C.muted; x.textAlign = 'center'; x.fillText(hhmm(m), X(m), h - 8); }
+    else {                                                                     // a line where each session begins, and a date under the sessions that have room for one
+      const sw = X(0) - X(-END), tw = x.measureText('30 Dec').width, step = W.labelEvery(sw, tw), dl = d => W.dayLabel(d).slice(4);
+      for (let s = 1; s <= ns; s++) { const gx = Math.round(X((s - ns) * END)) + .5, day = s === ns;
+        x.save(); x.strokeStyle = day ? C.muted : C.line; if (day) { x.globalAlpha = .6; x.setLineDash([2, 3]); } x.beginPath(); x.moveTo(gx, pT); x.lineTo(gx, vBot); x.stroke(); x.restore(); }
+      const dx = Math.min(R - tw / 2 - 1, Math.max(X(0) + tw / 2 + 2, X(span / 2)));      // the day's own date, kept inside the chart
+      x.textAlign = 'center'; x.fillStyle = C.muted;
+      if (days) for (let s = ns - step; s >= 0; s -= step) { const cx = X((s - ns) * END + END / 2); if (cx + tw / 2 + 8 <= dx - tw / 2) x.fillText(dl(days[s]), cx, h - 8); }
+      x.fillStyle = C.fg; x.fillText(dl(D.day), dx, h - 8);
+    }
     x.textAlign = 'left'; x.strokeStyle = C.line; x.beginPath(); x.moveTo(pL, vTop - 3.5); x.lineTo(R, vTop - 3.5); x.stroke();
     if (trade) {                                                               // risk and reward, from the entry to the exit or to now
       const x0 = X(trade.m), x1 = Math.min(R, Math.max(x0 + 5, X(trade.state === 'open' ? now : trade.x))), ye = Y(trade.entry);
@@ -686,21 +761,25 @@
       x.fillStyle = C.bear; x.fillRect(x0, Math.min(ye, Y(trade.stop)), x1 - x0, Math.abs(Y(trade.stop) - ye));
       x.fillStyle = C.bull; x.fillRect(x0, Math.min(ye, Y(trade.tgt)), x1 - x0, Math.abs(Y(trade.tgt) - ye)); x.restore();
     }
-    lv.forEach(l => { const y = Math.round(Y(l.p)) + .5, xs = l.from != null ? Math.max(pL, X(l.from)) : l.stub ? pL + pw * l.stub : pL;
+    const lx0 = ns ? Math.max(pL, X(-END)) : pL, sx0 = ns ? Math.min(X(0), R - 14) : 0;      // beside earlier sessions yesterday's lines begin with yesterday, a short line with the day
+    lv.forEach(l => { const y = Math.round(Y(l.p)) + .5, xs = l.from != null ? Math.max(pL, X(l.from)) : l.stub ? Math.max(pL + pw * l.stub, sx0) : lx0;
       x.save(); x.strokeStyle = l.col; x.globalAlpha = (l.alpha || 1) * .85; if (l.dash) x.setLineDash(l.dash); x.beginPath(); x.moveTo(xs, y); x.lineTo(R, y); x.stroke(); x.restore(); });
     if (k > 1) { x.save(); pane(); x.beginPath(); for (let i = 0; i < Math.min(k, END); i++) { const px = X(i + 1), py = Y(S.vw[i]); if (i) x.lineTo(px, py); else x.moveTo(px, py); } x.strokeStyle = C.vwap; x.lineWidth = 1.3; x.stroke(); x.restore(); }
-    const cwid = pw / (span / 5), bw = Math.max(1.5, Math.min(cwid * 0.68, 13)); let vmax = 0; bars.forEach(b => { vmax = Math.max(vmax, b.v); });
-    bars.forEach(b => { const cx = X(b.j * 5 + 2.5), up = b.c >= b.o, col = up ? C.bull : C.bear;
+    const cwid = pw / (ax.total / tf), bw = Math.max(1.5, Math.min(cwid * 0.68, 13)); let vmax = hb ? hb.vmax : 0; bars.forEach(b => { vmax = Math.max(vmax, b.v); });
+    const mid = m => tf === 5 ? m + 2.5 : Math.floor(m / tf) * tf + tf / 2;                    // the middle of the candle that holds a 5-minute bar
+    const candle = (b, cx) => { const up = b.c >= b.o, col = up ? C.bull : C.bear;
       if (vmax && b.v) { const bh = Math.max(1, b.v / vmax * vh); x.globalAlpha = .42; x.fillStyle = col; x.fillRect(cx - bw / 2, vBot - bh, bw, bh); x.globalAlpha = 1; }
       x.strokeStyle = col; x.beginPath(); x.moveTo(Math.round(cx) + .5, Y(b.h)); x.lineTo(Math.round(cx) + .5, Y(b.l)); x.stroke();
-      const y1 = Y(Math.max(b.o, b.c)), y2 = Y(Math.min(b.o, b.c)); x.fillStyle = col; x.fillRect(cx - bw / 2, y1, bw, Math.max(1, y2 - y1)); });
+      const y1 = Y(Math.max(b.o, b.c)), y2 = Y(Math.min(b.o, b.c)); x.fillStyle = col; x.fillRect(cx - bw / 2, y1, bw, Math.max(1, y2 - y1)); };
+    if (hb) hb.bars.forEach(b => candle(b, X(b.m0 + tf / 2)));                 // the sessions before the day
+    bars.forEach(b => candle(b, X(b.j * tf + tf / 2)));
     if (cur && cur.pts && cur.pts.length > 1) {                                // the pattern's own points
       x.save(); pane(); x.strokeStyle = C.amber; x.fillStyle = C.amber; x.lineWidth = 1.4; x.globalAlpha = .9; x.beginPath();
-      cur.pts.forEach((q, i) => { const px = X(q[0] + 2.5), py = Y(q[1]); if (i) x.lineTo(px, py); else x.moveTo(px, py); }); x.stroke();
-      cur.pts.forEach(q => { x.beginPath(); x.arc(X(q[0] + 2.5), Y(q[1]), 2.4, 0, 6.3); x.fill(); }); x.restore();
+      cur.pts.forEach((q, i) => { const px = X(mid(q[0])), py = Y(q[1]); if (i) x.lineTo(px, py); else x.moveTo(px, py); }); x.stroke();
+      cur.pts.forEach(q => { x.beginPath(); x.arc(X(mid(q[0])), Y(q[1]), 2.4, 0, 6.3); x.fill(); }); x.restore();
     }
-    E.rows.forEach(r => { if (r.m > k || (r.col !== 'pdh_brk' && r.col !== 'pdl_brk')) return; const b = bars[Math.floor((r.m - 1) / 5)]; if (!b) return; const up = r.col === 'pdh_brk';
-      tri(x, X(r.m - 2.5), up ? Y(b.l) + 9 : Y(b.h) - 9, 3.5, up, C.muted, true); });
+    E.rows.forEach(r => { if (r.m > k || (r.col !== 'pdh_brk' && r.col !== 'pdl_brk')) return; const b = bars[Math.floor((r.m - 1) / tf)]; if (!b) return; const up = r.col === 'pdh_brk';
+      tri(x, X(tf === 5 ? r.m - 2.5 : b.j * tf + tf / 2), up ? Y(b.l) + 9 : Y(b.h) - 9, 3.5, up, C.muted, true); });
     tks.forEach(tk => {                                                        // every entry and exit; the open ticket is drawn stronger
       if (tk.kind !== 'trade') return; const on = tk === trade, col = tk.long ? C.bull : C.bear, ex = X(tk.m), ey = Y(tk.entry), s = on ? 5.5 : 4, open = tk.state === 'open';
       const xx = X(open ? now : tk.x), xy = Y(open ? sn.px : tk.xp), rc = tk.state === 'target' ? C.bull : tk.state === 'stop' ? C.bear : C.muted, cy = tk.long ? ey + s : ey - s;
@@ -713,13 +792,19 @@
     if (trade) {                                                               // the words at the entry and at the exit
       const col = trade.long ? C.bull : C.bear, ex = X(trade.m), ey = Y(trade.entry), open = trade.state === 'open', top = pT + 9, bot = pT + prh - 9, cl = v => Math.max(top, Math.min(bot, v));
       x.font = `700 9.5px ${MONO}`; const w1 = trade.long ? 'BUY' : 'SELL', t1 = x.measureText(w1).width; let ly = trade.long ? ey + 20 : ey - 20; if (ly > bot || ly < top) ly = trade.long ? ey - 9 : ey + 9;
-      halo(x, w1, Math.max(pL + 1, Math.min(R - t1 - 2, ex - t1 / 2)), cl(ly), col, bg);
+      const wx = Math.max(pL + 1, Math.min(R - t1 - 2, ex - t1 / 2)), wy = cl(ly);
+      halo(x, w1, wx, wy, col, bg);
       const w2 = open ? 'open ' + sg(trade.g) : `${W.DONE[trade.state]} ${sg(trade.g)}`, t2 = x.measureText(w2).width, rc = open ? (trade.g >= 0 ? C.bull : C.bear) : trade.state === 'target' ? C.bull : trade.state === 'stop' ? C.bear : C.fg;
       const good = open ? trade.g >= 0 : trade.state === 'target' || (trade.state === 'flat' && trade.g >= 0), above = trade.long ? good : !good;
+      // Beside earlier sessions the day is a few pixels wide and both words land on the same spot: the result then goes to the
+      // other side of its price, or one line off the entry's word.
+      const clear = (px, py, alt) => { const hit = y => Math.abs(y - wy) < 14 && px - 5 < wx + t1 + 2 && px + t2 + 5 > wx - 2;
+        if (!hit(py)) return py; if (!hit(alt)) return alt; const up = cl(wy - 15), dn = cl(wy + 15); return (py <= wy && !hit(up)) || hit(dn) ? up : dn; };
       if (open) {                                                              // beside the candle that is forming, at the price
-        const lx = X(Math.min(END, (Math.floor(Math.min(k, END - 1) / 5) + 1) * 5)) + 9, fits = lx + t2 + 5 < R;
-        plate(x, w2, fits ? lx : R - t2 - 6, cl(Y(sn.px) + (fits ? 0 : above ? -16 : 16)), rc, bg);
-      } else { const xx = X(trade.x), xy = Y(trade.xp); plate(x, w2, xx + 10 + t2 > R - 5 ? Math.max(pL + 5, xx - 10 - t2) : xx + 10, cl(xy + (above ? -12 : 12)), rc, bg); }
+        const lx = X(Math.min(END, (Math.floor(Math.min(k, END - 1) / tf) + 1) * tf)) + 9, fits = lx + t2 + 5 < R, px = fits ? lx : R - t2 - 6, yy = Y(sn.px);
+        plate(x, w2, px, clear(px, cl(yy + (fits ? 0 : above ? -16 : 16)), cl(yy + (above ? 16 : -16))), rc, bg);
+      } else { const xx = X(trade.x), xy = Y(trade.xp), px = xx + 10 + t2 > R - 5 ? Math.max(pL + 5, xx - 10 - t2) : xx + 10;
+        plate(x, w2, px, clear(px, cl(xy + (above ? -12 : 12)), cl(xy + (above ? 12 : -12))), rc, bg); }
       x.font = `500 10px ${MONO}`;
     }
     // The price axis: one tag per level (levels at the same price share one), the far ones at the top and the bottom with an arrow,
@@ -739,17 +824,38 @@
       if (g.pin) { x.fillStyle = C.fg; rr(x, R + 4, g.ty - 8, Math.min(pR - 6, x.measureText(g.text).width + 9), 16, 4); x.fill(); x.fillStyle = C.panel; x.fillText(g.text, R + 8, g.ty + .5); return; }
       x.globalAlpha = g.alpha; if (!g.off && Math.abs(g.ty - g.y) > 2) { x.strokeStyle = g.col; x.beginPath(); x.moveTo(R, g.y); x.lineTo(R + 6, g.ty); x.stroke(); }
       x.fillStyle = g.col; x.fillText(g.text, R + 8, g.ty + .5); x.globalAlpha = 1; });
-    let hb = null; if (hover && hover.x >= pL && hover.x <= R && hover.y >= pT && hover.y <= vBot) hb = bars[Math.floor((hover.x - pL) / pw * span / 5)] || null;
-    if (hb) {                                                                  // a mouse over the chart: the bar under it and the price at its height
-      const cx = Math.round(X(hb.j * 5 + 2.5)) + .5, inPrice = hover.y <= pT + prh, hy = Math.round(hover.y) + .5;
+    let hbar = null, hday = '';
+    if (hover && hover.x >= pL && hover.x <= R && hover.y >= pT && hover.y <= vBot) { const q = ax.at(hover.x);
+      if (q.s == null) hbar = bars[q.j] || null;
+      else if (hb) { hbar = hb.map[q.s * (END / tf) + q.j] || null; if (hbar) hday = W.dayLabel(days[q.s]).slice(4) + ' '; } }
+    const tx = Math.max(pL + 2, ctl.r + 8), ty = pT > 24 ? Math.round(ctl.b / 2) + 1 : 11;      // the top line starts after the candle-size buttons
+    if (hbar) {                                                                // a mouse over the chart: the candle under it and the price at its height
+      const cx = Math.round(X((hbar.m0 != null ? hbar.m0 : hbar.j * tf) + tf / 2)) + .5, inPrice = hover.y <= pT + prh, hy = Math.round(hover.y) + .5;
       x.save(); x.strokeStyle = C.muted; x.globalAlpha = .75; x.setLineDash([3, 3]); x.beginPath(); x.moveTo(cx, pT); x.lineTo(cx, vBot); if (inPrice) { x.moveTo(pL, hy); x.lineTo(R, hy); } x.stroke(); x.restore();
       if (inPrice) { const txt = fmt(lo + (1 - (hover.y - pT) / prh) * (hi - lo)); x.fillStyle = bg; rr(x, R + 4, hy - 8.5, Math.min(pR - 6, x.measureText(txt).width + 9), 16, 4); x.fill(); x.strokeStyle = C.muted; x.stroke(); x.fillStyle = C.fg; x.fillText(txt, R + 8, hy); }
-      let lx = pL + 2; const say = (s, col) => { x.fillStyle = col; x.fillText(s, lx, 11); lx += x.measureText(s).width + 8; };
-      say(hhmm(hb.j * 5), C.fg); say('O ' + fmt(hb.o), C.muted); say('H ' + fmt(hb.h), C.muted); say('L ' + fmt(hb.l), C.muted); say('C ' + fmt(hb.c), hb.c >= hb.o ? C.bull : C.bear); if (!slim) say('V ' + vol(hb.v), C.muted);
+      const said = [[hday + hhmm(hbar.j * tf), C.fg], ['O ' + fmt(hbar.o), C.muted], ['H ' + fmt(hbar.h), C.muted], ['L ' + fmt(hbar.l), C.muted], ['C ' + fmt(hbar.c), hbar.c >= hbar.o ? C.bull : C.bear]];
+      if (!slim) said.push(['V ' + vol(hbar.v), C.muted]);
+      const wide = () => said.reduce((n, q) => n + x.measureText(q[0]).width + 8, -8);
+      while (said.length > 2 && tx + wide() > w - 32) said.splice(said.length > 5 ? 5 : 1, 1);      // no room beside the buttons: without the volume, then the open, the high, the low
+      let lx = tx; said.forEach(q => { x.fillStyle = q[1]; x.fillText(q[0], lx, ty); lx += x.measureText(q[0]).width + 8; });
     } else {
-      x.fillStyle = C.muted; x.fillText('5-MIN', pL + 2, 11); x.fillStyle = C.vwap; x.fillText('— VWAP', pL + 42, 11);
-      if (cur) { const txt = trade ? `${cur.name} · ${trade.long ? 'BUY' : 'SELL'} ${fmt(trade.entry)}` : `${cur.name} · plan`, tw = x.measureText(txt).width;
-        if (pL + 96 + tw < R) { x.fillStyle = trade ? (trade.long ? C.bull : C.bear) : C.amber; x.fillText(txt, R - tw - 2, 11); } }
+      // The legend, the note on the earlier sessions and the name of the trade that is drawn. What does not fit beside the
+      // buttons goes, the least needed first (W.topFit); the trade's name gives up its price, then its side, before it goes.
+      const note = !H ? '' : H.state === 'ok' ? `${ns + 1} sessions` : H.state === 'none' ? (slim ? 'the day only' : 'no earlier session stored') : H.state === 'fail' ? (slim ? 'not loaded' : 'earlier sessions: could not load') : slim ? 'loading…' : 'loading earlier sessions…';
+      const mw = t => x.measureText(t).width, side = trade ? (trade.long ? 'BUY' : 'SELL') : '';
+      const names = !cur ? [''] : trade ? [`${cur.name} · ${side} ${fmt(trade.entry)}`, `${cur.name} · ${side}`, cur.name] : [`${cur.name} · plan`, cur.name];
+      let txt = '', keep = null;
+      for (const cand of names) {
+        const segs = [{ id: 'vwap', w: mw('— VWAP'), rank: 0 }];
+        if (note) segs.push({ id: 'note', w: mw(note), rank: H.state === 'ok' ? 1 : 3 });
+        if (cand) segs.push({ id: 'trade', w: mw(cand) + 4, rank: 2 });
+        keep = W.topFit(segs, w - 32 - tx); txt = cand;
+        if (keep.has('trade')) break;
+      }
+      let lx = tx;
+      if (keep.has('vwap')) { x.fillStyle = C.vwap; x.fillText('— VWAP', lx, ty); lx += mw('— VWAP') + 10; }
+      if (keep.has('note')) { x.fillStyle = H.state === 'fail' ? C.amber : C.muted; x.fillText(note, lx, ty); lx += mw(note) + 10; }
+      if (keep.has('trade')) { const tw = mw(txt); x.fillStyle = trade ? (trade.long ? C.bull : C.bear) : C.amber; x.fillText(txt, Math.max(lx + 4, R - tw - 2), ty); }
     }
   }
 
@@ -802,6 +908,7 @@
   $('openAll').addEventListener('click', () => { const want = shown().map(x => x.s), all = want.length && want.every(s => OPEN.has(s)); want.forEach(s => setOpen(s, !all, true)); save(); dirty = true; quiet = true; $('openAll').textContent = all ? 'open all cards' : 'close all cards'; });
   $('rows').addEventListener('click', e => {
     const st = e.target.closest('.st'); if (!st) return; const s = st.dataset.s;
+    if (e.target.closest('.tfs')) { const b = e.target.closest('[data-tf]'); if (b) { setTF(b.dataset.tf); if (e.detail) b.blur(); } return; }      // the candle size, never the full chart
     if (e.target.closest('[data-chart]')) { openChart(s); return; }
     if (e.target.closest('[data-close]')) { setOpen(s, false); return; }
     const tk = e.target.closest('[data-t]'), nd = NODES[s];
@@ -836,9 +943,9 @@
     else if (e.key === 'ArrowRight') { e.preventDefault(); setPlaying(false); setT(Math.floor(t) + (e.shiftKey ? 5 : 1)); setFollowing(t >= LIMIT); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); setPlaying(false); setFollowing(false); setT(Math.ceil(t) - (e.shiftKey ? 5 : 1)); }
   });
-  window.addEventListener('resize', () => { dirty = true; if ($('ov').classList.contains('on')) fitFrame(); });
+  window.addEventListener('resize', () => { TFE++; dirty = true; if ($('ov').classList.contains('on')) fitFrame(); });
   if (window.matchMedia) { const mq = window.matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', () => { dirty = true; }); }
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { dirty = true; });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { TFE++; dirty = true; });
 
   // ---------- a session ----------
   const setHTML = (el, html) => { if (el._h !== html) { el._h = html; el.innerHTML = html; } };
@@ -870,6 +977,7 @@
     if (seq !== loadSeq) return;
     const d = blank(day); dayFacts(d, b); dayStocks(d, b);
     D = d; LIMIT = W.edge(d); waits = 0; fails = 0; STALE = null; Object.keys(NODES).forEach(s => NODES[s].st.remove()); NODES = {};
+    WANT.clear(); Object.keys(HIST).forEach(key => { if (key.slice(0, 10) !== d.day) delete HIST[key]; });
     header(); chipFacts(d, b); renderChips(); renderRows(); renderEvs();
     if (d.live) { setFollowing(true); setT(LIMIT); }
     else { setFollowing(false); setT(reduce ? LIMIT : 0); if (!reduce) setTimeout(() => { if (D === d && !following) setPlaying(true); }, 600); }
@@ -900,6 +1008,7 @@
     if (document.hidden) return;
     if (QUEUE.length) flush(); else if (LOCAL) reloadList();
     if (D && LIST.some(x => rowState(x.s) === 'wait')) renderRows();
+    if (WANT.size) loadHist();
   }, 20000);
   // Opened before the bell: once the session has candles its chip appears, and a page nobody has touched moves to it.
   let touched = false;

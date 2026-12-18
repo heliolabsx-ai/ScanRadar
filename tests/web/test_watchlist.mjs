@@ -164,7 +164,7 @@ test('in each group an alarm that rang comes before a pattern trigger that did n
 test('the stylesheet never styles a state class on its own (the script puts those on rows, cells and digits)', async () => {
   const fs = await import('node:fs');
   const css = fs.readFileSync(new URL('../../web/watchlist.html', import.meta.url), 'utf8').split('<style>')[1].split('</style>')[0].replace(/\/\*[\s\S]*?\*\//g, '');
-  const states = ['ch', 'ch2', 'flash', 'flash2', 'on', 'open', 'hot', 'live', 'lng', 'sht', 'st-new', 'nov', 'done', 'wait', 'bad', 'playing', 'hl', 'in', 'nw'];
+  const states = ['ch', 'ch2', 'flash', 'flash2', 'on', 'open', 'hot', 'live', 'lng', 'sht', 'st-new', 'nov', 'done', 'wait', 'bad', 'playing', 'hl', 'in', 'nw', 'sw'];
   const bare = [];
   css.split('}').forEach(rule => { const sel = rule.split('{')[0]; if (sel.includes('@')) return;
     sel.split(',').forEach(s => { const m = s.trim().match(/^\.([\w-]+)(?::[\w-]+(\([^)]*\))?)*$/); if (m && states.includes(m[1])) bare.push(s.trim()); }); });
@@ -324,4 +324,96 @@ test('the story of an exit without a stored exit price uses the level, as the ti
   const E = { rows: [row({ ref: 'alert:1', col: 'pdl_fade', m: 20, side: 'long', setup: 'PDL fade', px: 3000, stop: 2970, tgt: 3030, hit: 'target', x: 60, xp: null })], pats: [], why: null };
   const line = W.story(S, E, 365).find(v => /target reached/.test(v.text));
   assert.match(line.text, /target reached at 3,030\.00 \(\+1\.00 %\)/);
+});
+
+// ---------- candle sizes: 5, 15 and 75 minutes ----------
+const vsum = (a, b) => { let n = 0; for (let i = a; i < b; i++) n += 100 + i; return n; };
+
+test('15-minute candles to the clock: complete minutes make the candle, the forming minute moves the last one', () => {
+  const S = stock({ pc: 2000, ph: 2060, pl: 1960, path: [[0, 2000], [374, 2374]] });
+  const sn = W.at(S, 37.5), b = W.barsTf(S, sn, 15);
+  assert.equal(b.length, 3);
+  assert.deepEqual([b[0].j, b[0].o, b[0].c, b[0].v], [0, S.o[0], S.c[14], vsum(0, 15)]);
+  assert.deepEqual([b[1].j, b[1].o, b[1].c, b[1].v], [1, S.o[15], S.c[29], vsum(15, 30)]);
+  assert.deepEqual([b[2].j, b[2].o, b[2].c, b[2].v], [2, S.o[30], sn.px, vsum(30, 37)]);
+  assert.equal(b[2].h, sn.px);                                           // a rising stock: the high of the forming candle is the price now
+});
+
+test('75-minute candles: five in a session, the last one closing with the day', () => {
+  const S = stock({ pc: 2000, ph: 2060, pl: 1960, path: [[0, 2000], [374, 2374]] });
+  const b = W.barsTf(S, W.at(S, 375), 75);
+  assert.equal(b.length, 5);
+  assert.deepEqual([b[4].j, b[4].o, b[4].c, b[4].v], [4, S.o[300], S.c[374], vsum(300, 375)]);
+  assert.deepEqual([b[1].o, b[1].h, b[1].l, b[1].c], [S.o[75], S.c[149], S.o[75], S.c[149]]);
+  assert.equal(W.barsTf(S, W.at(S, 80), 75).length, 2);                  // 10:35: one complete candle and the one that is forming
+});
+
+test('a candle of any size never reads past the clock', () => {
+  const A = stock({ pc: 2000, ph: 2060, pl: 1960, path: [[0, 2000], [374, 2374]] });
+  const B = stock({ pc: 2000, ph: 2060, pl: 1960, path: [[0, 2000], [98, 2098], [99, 900], [374, 5000]] });      // the same day up to 10:53, another one after it
+  for (const tf of [5, 15, 75]) assert.deepEqual(W.barsTf(B, W.at(B, 97.3), tf), W.barsTf(A, W.at(A, 97.3), tf));
+  assert.notDeepEqual(W.barsTf(B, W.at(B, 120), 75), W.barsTf(A, W.at(A, 120), 75));
+});
+
+test('the candle size kept in the browser is 5, 15 or 75 minutes; anything else is 5', () => {
+  assert.deepEqual(W.TFS, [5, 15, 75]);
+  assert.deepEqual([W.tfOf(15), W.tfOf('75'), W.tfOf(null), W.tfOf(30), W.tfOf('x')], [15, 75, 5, 5, 5]);
+});
+
+test('the day takes the width its candles need: the 5-minute rule, and always room for the candle that is forming', () => {
+  assert.deepEqual([0, 60, 95, 101, 200, 360, 375].map(k => W.tfSpan(5, k)), [120, 120, 120, 126, 225, 375, 375]);
+  assert.deepEqual([0, 100, 150].map(k => W.tfSpan(15, k)), [120, 125, 175]);
+  assert.deepEqual([0, 100, 150, 290, 375].map(k => W.tfSpan(75, k)), [120, 150, 225, 315, 375]);
+});
+
+test('earlier sessions on the chart: as many as keep a candle wide enough, at most 4 for 15 minutes and 19 for 75', () => {
+  assert.equal(W.tfFit(5, 570, 30), 0);                                          // the 5-minute chart is the day alone
+  assert.deepEqual([W.tfFit(15, 570, 4), W.tfFit(75, 570, 19)], [4, 19]);        // a desktop pane: five sessions, twenty sessions
+  assert.deepEqual([W.tfFit(15, 280, 4), W.tfFit(75, 280, 19)], [2, 14]);        // a phone
+  assert.deepEqual([W.tfFit(15, 570, 1), W.tfFit(75, 570, 0)], [1, 0]);          // never more than are stored
+  assert.equal(W.tfFit(15, 100, 4), 1);                                          // however narrow: the session before is there
+});
+
+test('the time axis with earlier sessions: each takes a session of width to the left of the day', () => {
+  const ax = W.tfAxis(15, 4, 375, 6, 560);                                       // four earlier sessions and the whole day: 1,875 minutes over 560 px
+  assert.equal(ax.total, 1875);
+  assert.ok(Math.abs(ax.X(0) - (6 + 1500 / 1875 * 560)) < 1e-9);                 // 09:15 of the day
+  assert.ok(Math.abs(ax.X(-1500) - 6) < 1e-9 && Math.abs(ax.X(375) - 566) < 1e-9);
+  assert.deepEqual(ax.at(ax.X(-1500 + 20)), { s: 0, j: 1 });                     // 09:35 of the oldest session: its second candle
+  assert.deepEqual(ax.at(ax.X(-375 + 370)), { s: 3, j: 24 });                    // the last candle of the session before
+  assert.deepEqual(ax.at(ax.X(47)), { s: null, j: 3 });                          // the day's fourth candle
+  const one = W.tfAxis(5, 0, 120, 6, 560);                                       // the 5-minute chart: the day alone, as it always was
+  assert.ok(Math.abs(one.X(60) - (6 + 280)) < 1e-9);
+  assert.deepEqual(one.at(6 + 280 + 1), { s: null, j: 12 });
+});
+
+test('earlier sessions as candles left of the day: the newest sessions that fit, their minutes counted back from 09:15', () => {
+  const slot = k => [k, k + 2, k - 2, k + 1, 10 * k], slots = [];
+  for (let k = 1; k <= 15; k++) slots.push(k === 2 || k === 8 ? null : slot(k));       // three sessions of five 75-minute candles, two of them empty
+  const h = W.histBars(slots, 75, 2);
+  assert.equal(h.bars.length, 9);
+  assert.deepEqual(h.bars[0], { m0: -750, s: 0, j: 0, o: 6, h: 8, l: 4, c: 7, v: 60 });
+  assert.deepEqual(h.bars[1], { m0: -675, s: 0, j: 1, o: 7, h: 9, l: 5, c: 8, v: 70 });
+  assert.deepEqual(h.bars[2].j, 3);                                              // the empty candle leaves a gap
+  assert.deepEqual(h.bars[8], { m0: -75, s: 1, j: 4, o: 15, h: 17, l: 13, c: 16, v: 150 });
+  assert.deepEqual([h.lo, h.hi, h.vmax], [4, 17, 150]);
+  assert.deepEqual(W.histBars(slots, 75, 0), { bars: [], lo: Infinity, hi: -Infinity, vmax: 0 });
+  assert.equal(W.histBars(slots, 75, 3).bars.length, 13);
+});
+
+test('the chart\'s top line: what does not fit beside the buttons goes, the least needed first, and a narrower one still gets its place', () => {
+  const segs = [{ id: 'vwap', w: 45, rank: 0 }, { id: 'note', w: 70, rank: 1 }, { id: 'trade', w: 150, rank: 2 }];   // in reading order; two of them are 10 px apart
+  const kept = (list, room) => [...W.topFit(list, room)].sort().join();
+  assert.equal(kept(segs, 285), 'note,trade,vwap');                              // 45 + 70 + 150 and two gaps: room for all
+  assert.equal(kept(segs, 284), 'note,trade');                                   // the legend goes first
+  assert.equal(kept(segs, 210), 'trade,vwap');                                   // the note does not fit beside the trade's name, the legend does
+  assert.equal(kept(segs, 200), 'trade');
+  assert.equal(kept(segs, 140), 'note,vwap');                                    // the trade's name does not fit at all: the rest stays
+  assert.equal(kept(segs, 0), '');
+  const failed = [{ id: 'vwap', w: 45, rank: 0 }, { id: 'note', w: 180, rank: 3 }, { id: 'trade', w: 150, rank: 2 }];
+  assert.equal(kept(failed, 250), 'note,vwap');                                  // a note that says the sessions did not load stays ahead of the trade's name
+});
+
+test('date labels under the sessions: every session when they are wide, every other one or fewer when narrow', () => {
+  assert.deepEqual([W.labelEvery(114, 36), W.labelEvery(28.5, 36), W.labelEvery(20, 36)], [1, 2, 3]);
 });
