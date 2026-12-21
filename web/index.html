@@ -13,6 +13,7 @@
 <script src="trades.js?v=5e3d8fa"></script>
 <script src="alarms.js?v=eb3a7a1"></script>
 <script src="structure.js?v=c900c56"></script>
+<script src="tpo.js?v=a783057"></script>
 <script src="practice.js?v=56630d7"></script>
 <script src="watchlist.js?v=fb15d1f"></script>
 <style>
@@ -20,18 +21,18 @@
 :root{
   --bg:#f6f7f4; --panel:#ffffff; --fg:#1b1f1c; --muted:#6b7570; --line:#dfe3df;
   --bull:#1e8a4c; --bull-soft:#e3f3e9; --bear:#c4383a; --bear-soft:#f9e5e5;
-  --amber:#b9790f; --accent:#2b4a8c; --vwap:#4f6fd6;
+  --amber:#b9790f; --accent:#2b4a8c; --vwap:#4f6fd6; --tpo:#8a4fb5;
   --sans:'IBM Plex Sans',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
   color-scheme:light;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#111513; --panel:#191e1b; --fg:#e6ebe7; --muted:#8b968f; --line:#2a312d;
   --bull:#4cc47f; --bull-soft:#15301f; --bear:#f06a6c; --bear-soft:#3a1a1b;
-  --amber:#e0a63a; --accent:#8aa6e8; --vwap:#8fa6ea; color-scheme:dark}}
+  --amber:#e0a63a; --accent:#8aa6e8; --vwap:#8fa6ea; --tpo:#c39bea; color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#111513; --panel:#191e1b; --fg:#e6ebe7; --muted:#8b968f; --line:#2a312d;
   --bull:#4cc47f; --bull-soft:#15301f; --bear:#f06a6c; --bear-soft:#3a1a1b;
-  --amber:#e0a63a; --accent:#8aa6e8; --vwap:#8fa6ea; color-scheme:dark}
+  --amber:#e0a63a; --accent:#8aa6e8; --vwap:#8fa6ea; --tpo:#c39bea; color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:13px;
@@ -115,7 +116,7 @@ canvas{display:block;width:100%;max-width:100%;margin-top:10px;border-radius:4px
 .readout{font-size:10.5px;color:var(--muted);margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .tfrow .ctl{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}.tfrow .grp{display:inline-flex;gap:3px;align-items:center;padding-left:8px;border-left:1px solid var(--line)}
 .tfrow .lbl{font:500 9px var(--sans);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-right:2px}
-.tfrow .ov{font:600 10px var(--mono);padding:1px 6px;border:1px solid var(--line);border-radius:10px;color:var(--muted);background:var(--panel);cursor:pointer}.tfrow .ov.on{border-color:var(--fg);color:var(--fg)}.tfrow .ov.bos.on{border-color:var(--accent);color:var(--accent)}
+.tfrow .ov{font:600 10px var(--mono);padding:1px 6px;border:1px solid var(--line);border-radius:10px;color:var(--muted);background:var(--panel);cursor:pointer}.tfrow .ov.on{border-color:var(--fg);color:var(--fg)}.tfrow .ov.bos.on{border-color:var(--accent);color:var(--accent)}.tfrow .ov.tpo.on{border-color:var(--tpo);color:var(--tpo)}
 .tfrow .ctl[hidden]{display:none}
 .tfrow .ov.zm{font:600 15px/1 var(--mono);padding:2px 0;width:30px;text-align:center;color:var(--fg)}.tfrow .ov.zm:active{background:var(--line)}@media (hover:hover){.tfrow .ov.zm:hover{border-color:var(--fg)}}
 .lightbox .tfrow .ov.zm{font-size:17px;width:36px;padding:3px 0}
@@ -656,14 +657,17 @@ async function renderDetail(){
   wireChart(a);
 }
 // ---------- chart: one renderer for every panel (helpers in structure.js) ----------
-const SX = ScanStructure;
-const OV_DEF = {vwap:1, pd:1, piv:0, or:0, ob:0, bos:1, sw:0, al:1, ses:1};
+const SX = ScanStructure, TP = ScanTPO;
+const OV_DEF = {vwap:1, pd:1, piv:0, or:0, ob:0, bos:1, sw:0, al:1, ses:1, tpo:0};
 S.ov = Object.assign({}, OV_DEF, (() => { try{ return JSON.parse(localStorage.getItem('chart.ov') || '{}'); }catch(e){ return {}; } })());
 S.swing = (() => { try{ return [2,3,5].includes(+localStorage.getItem('chart.swing')) ? +localStorage.getItem('chart.swing') : 3; }catch(e){ return 3; } })();
 S.cdays = 1; S.cfull = false; S.cview = null;
 chartCache.prev = {}; chartCache.prevList = []; chartCache.calc = null;
 const saveOv = () => { try{ localStorage.setItem('chart.ov', JSON.stringify(S.ov)); localStorage.setItem('chart.swing', String(S.swing)); }catch(e){} };
-const chartPR = cv => (cv._W || cv.width) > 700 ? 80 : 62;
+const chartAX = cv => (cv._W || cv.width) > 700 ? 80 : 62;                // the price scale
+// The TPO band right of the price scale (chip on, intraday only): room for 13 letters on a wide chart, blocks on a narrow one.
+const tpoW = cv => { if(!S.ov.tpo || curTf() === '1D') return 0; const w = cv._W || cv.width; return w > 700 ? 98 : w >= 430 ? 78 : 50; };
+const chartPR = cv => chartAX(cv) + tpoW(cv);                             // everything right of the candles
 // Size a chart canvas to its real width and the screen's pixel density; drawing happens in CSS pixels (cv._W × cv._H).
 function sizeChart(cv){ const r = cv.getBoundingClientRect(); const cssW = Math.max(240, Math.round(r.width || (cv.parentElement && cv.parentElement.clientWidth) || 620)); const dpr = Math.min(3, window.devicePixelRatio || 1);
   const cssH = S.lbA ? Math.max(420, Math.round(window.innerHeight * 0.64)) : Math.round(cssW * (cssW < 500 ? 0.72 : 0.6));
@@ -692,16 +696,16 @@ function clampView(){ const v = S.cview; if(!v) return; const n = v.n || 0, w = 
 function renderChartCtl(el, a){
   if(!el) return;
   const daily = curTf() === '1D'; el.hidden = daily; if(daily) return;
-  const chips = [['vwap','VWAP'],['pd','PDH/PDL'],['piv','pivot lines'],['or','opening range'],['ob','order block'],['bos','BOS / CHoCH'],['sw','swings'],['al','alarms'],['ses','session lines']];
+  const chips = [['vwap','VWAP'],['pd','PDH/PDL'],['piv','pivot lines'],['or','opening range'],['ob','order block'],['bos','BOS / CHoCH'],['sw','swings'],['al','alarms'],['ses','session lines'],['tpo','TPO']];
   const open = S.lbA || S.ctlOpen;
   el.innerHTML = `<span class="grp"><span class="lbl">days</span>${[1,2,3].map(d => `<button class="ov ${S.cdays === d ? 'on' : ''}" data-days="${d}" title="Sessions on the chart">${d}</button>`).join('')}</span>
    <span class="grp"><span class="lbl">zoom</span><button class="ov zm" data-zoom="-1" title="Zoom out: more candles, up to the whole chart" aria-label="Zoom out">−</button><button class="ov zm" data-zoom="1" title="Zoom in: bigger candles, the latest one stays on the chart" aria-label="Zoom in">+</button></span>
-   ${open ? `<span class="grp">${chips.map(([k, n]) => `<button class="ov ${k === 'bos' ? 'bos' : ''} ${S.ov[k] ? 'on' : ''}" data-ov="${k}">${n}</button>`).join('')}</span>
+   ${open ? `<span class="grp">${chips.map(([k, n]) => `<button class="ov ${k === 'bos' || k === 'tpo' ? k : ''} ${S.ov[k] ? 'on' : ''}" data-ov="${k}"${k === 'tpo' ? ' title="Time at each price: 30-minute letters, point of control, value area"' : ''}>${n}</button>`).join('')}</span>
    <span class="grp"><span class="lbl">swing</span>${[2,3,5].map(k => `<button class="ov ${S.swing === k ? 'on' : ''}" data-swing="${k}" title="Swing strength on 5-minute bars">${k}</button>`).join('')}</span>` : ''}
    ${curTf() === '1m' && S.cdays === 1 ? `<button class="ov" data-fit>${S.cfull ? 'last 2 h' : 'fit day'}</button>` : ''}${S.lbA ? '' : `<button class="ov ${S.ctlOpen ? 'on' : ''}" data-gear title="Show or hide the chart overlays">⚙</button><button class="expand" title="Open the stock panel (or click the chart)">⤢ enlarge</button>`}`;
   const g = el.querySelector('[data-gear]'); if(g) g.onclick = () => { S.ctlOpen = !S.ctlOpen; renderChartCtl(el, a); };
   el.querySelectorAll('[data-days]').forEach(b => b.onclick = () => { S.cdays = +b.dataset.days; S.cview = null; chartCache.calc = null; hoverIdx = null; renderChartCtl(el, a); loadAndDraw(a); });
-  el.querySelectorAll('[data-ov]').forEach(b => b.onclick = () => { S.ov[b.dataset.ov] = S.ov[b.dataset.ov] ? 0 : 1; saveOv(); b.classList.toggle('on', !!S.ov[b.dataset.ov]); drawChart(a); });
+  el.querySelectorAll('[data-ov]').forEach(b => b.onclick = () => { S.ov[b.dataset.ov] = S.ov[b.dataset.ov] ? 0 : 1; saveOv(); b.classList.toggle('on', !!S.ov[b.dataset.ov]); drawChart(a); if(b.dataset.ov === 'tpo') fillStructureUI(); });
   el.querySelectorAll('[data-swing]').forEach(b => b.onclick = () => { S.swing = +b.dataset.swing; saveOv(); chartCache.calc = null; renderChartCtl(el, a); drawChart(a); fillStructureUI(); });
   const f = el.querySelector('[data-fit]'); if(f) f.onclick = () => { S.cfull = !S.cfull; S.cview = null; renderChartCtl(el, a); drawChart(a); };
   el.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => { const v = S.cview; if(!v) return; Object.assign(v, SX.zoomStep(v, +b.dataset.zoom)); clampView(); hoverIdx = null; drawChart(a); });
@@ -753,7 +757,7 @@ function drawChart(a){
   if(curTf() === '1D') return drawChartDaily(a, cv);
   const ctx = cv.getContext('2d'), C = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
   S.lastA = a; sizeChart(cv); const dpr = cv._dpr || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const W = cv._W || cv.width, H = cv._H || cv.height, big = W > 700, compact = !S.lbA, pL = 8, pR = chartPR(cv), pT = 18, pB = big ? 18 : 15, gap = 6;
+  const W = cv._W || cv.width, H = cv._H || cv.height, big = W > 700, compact = !S.lbA, pL = 8, pR = chartPR(cv), axW = chartAX(cv), gw = pR - axW, pT = 18, pB = big ? 18 : 15, gap = 6;
   const Hv = Math.round((H - pT - pB) * (compact ? 0.12 : 0.10)), Ho = compact ? 0 : Math.round((H - pT - pB) * 0.08), Hp = H - pT - pB - Hv - Ho - gap - (Ho ? gap : 0), yv0 = pT + Hp + gap, yo0 = yv0 + Hv + gap, yBot = Ho ? yo0 + Ho : yv0 + Hv;
   ctx.clearRect(0, 0, W, H); ctx.font = (big ? '12px' : '11px') + ' JetBrains Mono, monospace'; ctx.lineWidth = 1;
   const readout = panelEl().querySelector('.readout'), tfm = TFMIN[curTf()] || 5, ser = chartSeries();
@@ -810,6 +814,44 @@ function drawChart(a){
   if(S.ov.vwap){ ctx.strokeStyle = C('--vwap'); ctx.lineWidth = 1.3; ctx.beginPath(); let on = false, dd = null;
     ser.ms.forEach((c, k) => { const i = CC.idx[c.day + '|' + Math.floor(c.m / tfm)]; if(i == null) return; const x = X(i) + ((c.m % tfm) + .5) / tfm * slot; if(c.day !== dd){ on = false; dd = c.day; } if(x < pL || x > W - pR){ on = false; return; } const y = Y(CC.VW[k]); on ? ctx.lineTo(x, y) : ctx.moveTo(x, y); on = true; });
     ctx.stroke(); ctx.lineWidth = 1; }
+  // TPO: the day's letters in a band right of the price scale; its value area and point of control on the chart (helpers in tpo.js)
+  let tpoHov = '';
+  if(gw){
+    if(CC.tpo === undefined){ CC.tpoBy = {}; ser.days.forEach(d => { CC.tpoBy[d] = TP.profile(ser.ms.filter(c => c.day === d)); }); CC.tpo = CC.tpoBy[ser.day] || null; CC.tpoPrev = TP.profile(ser.msStruct.filter(c => c.day !== ser.day)); }
+    const tc = C('--tpo'), mu = C('--muted'), fg = C('--fg'), P = CC.tpo, Q = CC.tpoPrev, yEnd = pT + Hp, cy = p => Math.max(pT, Math.min(yEnd, Y(p)));
+    const area = (p1, p2, xa, xb, al) => { const y1 = cy(p1), y2 = cy(p2); if(y2 - y1 < 1 || xb - xa < 1) return; ctx.fillStyle = tc; ctx.globalAlpha = al; ctx.fillRect(xa, y1, xb - xa, y2 - y1); ctx.globalAlpha = 1; };
+    const line = (p, dash, w, xa, al) => { ctx.globalAlpha = al; const ok = hline(p, tc, dash, w, xa); ctx.globalAlpha = 1; return ok; };
+    const lab = (n, p) => [n + ' ' + fmt(p), n + ' ' + fmt(p, 0), n].find(t => ctx.measureText(t).width <= axW - 7) || n;      // the longest wording the price scale has room for
+    ser.days.forEach(d => { const q = CC.tpoBy[d]; if(!q || d === ser.day) return; const bb = BARS.filter(b => b.day === d); if(!bb.length) return;      // an earlier session on the chart: its own value area and point of control
+      const xa = Math.max(pL, X(bb[0].i) - slot * .16), xb = Math.min(W - pR, X(bb[bb.length - 1].i) + slot * .84); if(xb <= xa) return;
+      area(q.vah, q.val, xa, xb, .05); if(q.poc > lo && q.poc < hi){ ctx.strokeStyle = tc; ctx.globalAlpha = .7; ctx.beginPath(); ctx.moveTo(xa, Y(q.poc)); ctx.lineTo(xb, Y(q.poc)); ctx.stroke(); ctx.globalAlpha = 1; } });
+    if(P && todayShown){ area(P.vah, P.val, tx0, W - pR, .06);
+      if(line(P.poc, [], 1.2, tx0, 1) && !compact) tag(lab('POC', P.poc), Y(P.poc), tc, false);
+      if(!compact) [['VAH', P.vah], ['VAL', P.val]].forEach(([n, p]) => { if(line(p, [5, 3], 1, tx0, .75)) tag(lab(n, p), Y(p), tc, false); }); }
+    if(Q && todayShown && !compact) [['yVAH', Q.vah], ['yPOC', Q.poc], ['yVAL', Q.val]].forEach(([n, p]) => { if(line(p, [2, 3], 1, Math.max(tx0, stubX), .8)) tag(lab(n, p), Y(p), tc, false); });
+    const gx = W - gw; ctx.strokeStyle = C('--line'); ctx.beginPath(); ctx.moveTo(gx + .5, pT); ctx.lineTo(gx + .5, yEnd); ctx.stroke();
+    ctx.fillStyle = mu; ctx.fillText(P && gw > 60 ? `TPO ₹${+P.row.toFixed(2)}` : 'TPO', gx + 8, pT - 6);
+    if(P){
+      const hb = hoverIdx != null ? BARS[Math.max(0, Math.min(BARS.length - 1, Math.round(v.a + (hoverIdx - pL) / slot - 0.5)))] : null, hp = [];
+      if(hb && hb.day === ser.day) for(let j = TP.periodOf(hb.m); j <= TP.periodOf(hb.m + tfm - 1); j++) hp.push(j);
+      tpoHov = hp.map(TP.letter).join('');
+      const bx = gx + 9, room = gw - 13, rh = Hp * P.row / (hi - lo), each = r => { const yb = Y(r.p), yt = Y(r.p + P.row); return r.n && yb > pT && yt < yEnd ? [yt, yb] : null; };
+      ctx.save(); ctx.beginPath(); ctx.rect(gx + 1, pT, gw - 1, Hp); ctx.clip();
+      area(P.vah, P.val, gx + 7, W - 2, .1);
+      if(rh >= 8.5){ const fs = Math.max(8, Math.min(big ? 11 : 9, Math.floor(rh) - 1, room / 13 / .6)); ctx.font = `${fs}px JetBrains Mono, monospace`; const adv = ctx.measureText('M').width;      // room for the letters: one row a line
+        P.rows.forEach(r => { const y = each(r); if(!y) return; const ym = (y[0] + y[1]) / 2 + fs * .36;
+          if(r === P.pocRow){ ctx.fillStyle = tc; ctx.globalAlpha = .3; ctx.fillRect(bx - 2, y[0], r.n * adv + 4, y[1] - y[0]); }
+          ctx.globalAlpha = r.va ? 1 : .8; ctx.fillStyle = r.va ? tc : mu; ctx.fillText(r.s, bx, ym); ctx.globalAlpha = 1;
+          if(hp.length){ ctx.fillStyle = fg; r.ps.forEach((j, k) => { if(hp.includes(j)) ctx.fillText(TP.letter(j), bx + k * adv, ym); }); } }); }
+      else { const cw = Math.max(2.5, Math.min(6, room / 13)), g = rh >= 3 ? 1 : 0;                                                    // rows too thin for letters: a bar a row
+        P.rows.forEach(r => { const y = each(r); if(!y) return; const h = Math.max(1, y[1] - y[0] - g);
+          ctx.fillStyle = r.va ? tc : mu; ctx.globalAlpha = r === P.pocRow ? 1 : r.va ? .6 : .45; ctx.fillRect(bx, y[0] + g / 2, r.n * cw, h); ctx.globalAlpha = 1;
+          if(hp.length){ ctx.fillStyle = fg; r.ps.forEach((j, k) => { if(hp.includes(j)) ctx.fillRect(bx + k * cw, y[0] + g / 2, cw, h); }); } }); }
+      if(P.ib){ ctx.strokeStyle = fg; ctx.globalAlpha = .55; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(gx + 4.5, cy(P.ib.h)); ctx.lineTo(gx + 4.5, cy(P.ib.l));      // the first hour, with a tick at the open
+        if(P.open > lo && P.open < hi){ ctx.moveTo(gx + 2, Y(P.open)); ctx.lineTo(gx + 8, Y(P.open)); } ctx.stroke(); }
+      ctx.restore();
+    }
+  }
   // candles and volume
   const vmax = Math.max(...vis.map(b => b.v || 0), 1);
   vis.forEach(b => { const up = b.c >= b.o, col = up ? C('--bull') : C('--bear'), xc = X(b.i) + slot / 2; ctx.strokeStyle = ctx.fillStyle = col; ctx.globalAlpha = b.stub ? .5 : 1;
@@ -872,7 +914,9 @@ function drawChart(a){
     for(let i = 1; i < all.length; i++) if(all[i].y - all[i - 1].y < 13) all[i].y = all[i - 1].y + 13;
     for(let i = all.length - 2; i >= 0; i--) if(all[i + 1].y - all[i].y < 13) all[i].y = all[i + 1].y - 13;
     const fx = all.find(t => t.prio === 3); const d = fx ? fx.y - fx.yy : 0;
-    all.forEach(t => { const y = t.y - d, tw = ctx.measureText(t.t).width + 8; if(y < pT - 2 || y > pT + Hp + 8) return; if(t.fill){ ctx.fillStyle = t.col; ctx.beginPath(); ctx.roundRect(W - pR + 2, y - 7, t.prio === 3 ? pR - 4 : tw, 14, 3); ctx.fill(); ctx.fillStyle = C('--bg'); } else { ctx.fillStyle = cbg; ctx.fillRect(W - pR + 2, y - 7, tw, 14); ctx.fillStyle = t.col; } ctx.fillText(t.t, W - pR + 6, y + 4); }); }
+    if(gw){ ctx.save(); ctx.beginPath(); ctx.rect(W - pR, 0, axW, H); ctx.clip(); }      // beside the TPO band a tag ends where the price scale ends
+    all.forEach(t => { const y = t.y - d, tw = ctx.measureText(t.t).width + 8; if(y < pT - 2 || y > pT + Hp + 8) return; if(t.fill){ ctx.fillStyle = t.col; ctx.beginPath(); ctx.roundRect(W - pR + 2, y - 7, t.prio === 3 ? axW - 4 : tw, 14, 3); ctx.fill(); ctx.fillStyle = C('--bg'); } else { ctx.fillStyle = cbg; ctx.fillRect(W - pR + 2, y - 7, tw, 14); ctx.fillStyle = t.col; } ctx.fillText(t.t, W - pR + 6, y + 4); });
+    if(gw) ctx.restore(); }
   if(compact){ ctx.fillStyle = C('--muted'); ctx.globalAlpha = .55; ctx.fillText('click to enlarge', W - pR - 100, pT + 10); ctx.globalAlpha = 1; }
   // crosshair and readout
   if(hoverIdx != null){
@@ -881,8 +925,9 @@ function drawChart(a){
       let extra = ''; const vk = CC.lidx[b.day + '|' + b.slot]; if(vk != null) extra += `  VWAP ${fmt(CC.VW[vk])}`;
       const ev = st.ev.find(e => SX.mapIndex(BARS, B5, e.i, true, tfm) === i); if(ev) extra += `  · ${ev.kind} ${ev.dir}`;
       const hit = (S.alerts || []).find(al => al.symbol === a.symbol && al.ts.slice(0, 10) === b.day && al.ts.slice(11, 16) <= ser.at && Math.floor(hhmmToMin(al.ts.slice(11, 16)) / tfm) === b.slot); if(hit) extra += `  ▲ ${hit.scan}`;
+      if(tpoHov) extra += `  TPO ${tpoHov}`;
       if(readout) readout.textContent = `${b.day !== ser.day ? b.day.slice(5) + ' ' : ''}${minToHHMM(b.m)}  O ${fmt(b.o)}  H ${fmt(b.h)}  L ${fmt(b.l)}  C ${fmt(b.c)}  V ${b.stub && !b.v ? '—' : K(b.v)}${extra}  OI ${K(b.oi)}`; }
-  } else if(readout) readout.textContent = `${curTf()} · ${ser.days.length < S.cdays ? `${ser.days.length} of ${S.cdays} sessions stored` : `${S.cdays} session${S.cdays > 1 ? 's' : ''}`}${tfm === 1 && S.cdays === 1 && !S.cfull && Math.abs(v.b - v.a - 121) < 0.5 && v.b >= BARS.length ? ' · last 2 h, drag to pan' : ''} · structure on 5m bars, swing ${S.swing}${chartCache.delta === false ? ' · backfilled day, no tick delta' : ''}`;
+  } else if(readout) readout.textContent = `${curTf()} · ${ser.days.length < S.cdays ? `${ser.days.length} of ${S.cdays} sessions stored` : `${S.cdays} session${S.cdays > 1 ? 's' : ''}`}${tfm === 1 && S.cdays === 1 && !S.cfull && Math.abs(v.b - v.a - 121) < 0.5 && v.b >= BARS.length ? ' · last 2 h, drag to pan' : ''} · structure on 5m bars, swing ${S.swing}${gw && CC.tpo ? ` · TPO: 30-min letters, ₹${+CC.tpo.row.toFixed(2)} a row` : ''}${chartCache.delta === false ? ' · backfilled day, no tick delta' : ''}`;
 }
 function drawChartDaily(a, cv){
   const ctx = cv.getContext('2d'), C = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
@@ -1969,12 +2014,18 @@ function fillStructureUI(){
   const lv = w ? [['PDH', w.prev_high], ['R2', w.R2], ['R1', w.R1], ['PIVOT', w.P], ['PC', w.prev_close], ['S1', w.S1], ['S2', w.S2], ['PDL', w.prev_low], ['VWAP', w.vwap]] : (chartCache.ref && chartCache.ref.prev_high ? [['PDH', chartCache.ref.prev_high], ['PC', chartCache.ref.prev_close], ['PDL', chartCache.ref.prev_low]] : []);
   if(st && st.upLevel != null) lv.push(['SWING H', st.upLevel]); if(st && st.dnLevel != null) lv.push(['SWING L', st.dnLevel]);
   const pdMid = AK.midLevel(row, w); if(pdMid != null) lv.push(['PD MID', pdMid]);
+  const tcc = S.ov.tpo && chartCache.calc && chartCache.calc.sym === sym ? chartCache.calc : null, tpo = tcc && tcc.tpo, tpy = tcc && tcc.tpoPrev;      // the TPO chip's levels, from the chart's own calculation
+  if(tpo) lv.push(['POC', tpo.poc], ['VAH', tpo.vah], ['VAL', tpo.val]); if(tpy) lv.push(['yPOC', tpy.poc], ['yVAH', tpy.vah], ['yVAL', tpy.val]);
+  const vaWord = (p, q) => { const x = q && TP.where(p, q.val, q.vah); return x ? `<b>${x}</b>` : '<b class="mut">—</b>'; };
   const lad = px != null ? AK.ladder(lv.filter(x => x[1] != null), px) : lv.filter(x => x[1] != null).map(([name, value]) => ({name, value}));
-  const LC = Object.assign({'SWING H': '--accent', 'SWING L': '--accent'}, LADC);
+  const LC = Object.assign({'SWING H': '--accent', 'SWING L': '--accent', POC: '--tpo', VAH: '--tpo', VAL: '--tpo', yPOC: '--tpo', yVAH: '--tpo', yVAL: '--tpo'}, LADC);
   $('spLadder').innerHTML = `<div class="k">Levels</div>${lad.map(l => l.now ? `<div class="now"><span>NOW</span><span>${fmt(l.value)}</span></div>` : `<div class="lr"><small style="color:var(${LC[l.name] || '--muted'})">${l.name}</small><span>${fmt(l.value)}</span></div>`).join('') || '<span class="mut">—</span>'}
     <div class="snow"><div class="k">Structure now</div><div><span class="mut">trend</span><b class="${st && st.trend === 'up' ? 'up' : st && st.trend === 'down' ? 'dn' : 'mut'}">${st && st.trend ? st.trend : '—'}</b></div>
     <div><span class="mut">close above</span><b>${fmt(st && st.upLevel)}</b></div><div><span class="mut">= ${st && st.trend === 'down' ? 'CHoCH up' : 'BOS up'}</span></div>
-    <div><span class="mut">close below</span><b>${fmt(st && st.dnLevel)}</b></div><div><span class="mut">= ${st && st.trend === 'up' ? 'CHoCH down' : 'BOS down'}</span></div></div>`;
+    <div><span class="mut">close below</span><b>${fmt(st && st.dnLevel)}</b></div><div><span class="mut">= ${st && st.trend === 'up' ? 'CHoCH down' : 'BOS down'}</span></div></div>${tpo ? `
+    <div class="snow"><div class="k">TPO now · price is</div><div><span class="mut">today's value</span>${vaWord(px, tpo)}</div>
+    <div><span class="mut">yesterday's value</span>${vaWord(px, tpy)}</div>${tpo.ib ? `
+    <div><span class="mut">first hour high</span><b>${fmt(tpo.ib.h)}</b></div><div><span class="mut">first hour low</span><b>${fmt(tpo.ib.l)}</b></div>` : ''}</div>` : ''}`;
   const words = SX.positionWords(px, w && w.vwap, w && w.prev_high, w && w.prev_low, st && st.trend);
   const when = $('spWhen'); if(when){ const fired = rows.length ? AK.fmtTime(rows[rows.length - 1].ts) : ''; const sector = (w && w.sector) || S.sectorsOf[sym] || ''; when.textContent = `${fired ? `fired ${fired} · ` : ''}now ${at}${words.length ? ' · ' + words.join(' · ') : ''}${sector ? ' · ' + sector : ''}`; }
   let tl = rows.length && rows[0].timeline ? AK.timelineRows(rows[0].timeline, at).map(e => ({...e, side: e.kind === 'alarm' || e.kind === 'break' ? alarmMarkers({...rows[0], timeline: [e]})[0].side : undefined})) : storyFallback(sym, day, at);
