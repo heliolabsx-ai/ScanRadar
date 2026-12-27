@@ -688,7 +688,9 @@ const bands = cv => { if(curTf() === '1D') return {tw: 0, vw: 0, dw: 0, cut: []}
 const tpoW = cv => bands(cv).tw, vpW = cv => bands(cv).vw, dpW = cv => bands(cv).dw;
 const chartPR = cv => chartAX(cv) + tpoW(cv) + vpW(cv) + dpW(cv);                   // everything right of the candles
 // Size a chart canvas to its real width and the screen's pixel density; drawing happens in CSS pixels (cv._W × cv._H).
-function sizeChart(cv){ const r = cv.getBoundingClientRect(); const cssW = Math.max(240, Math.round(r.width || (cv.parentElement && cv.parentElement.clientWidth) || 620)); const dpr = Math.min(3, window.devicePixelRatio || 1);
+// The width is the canvas's own layout width (offsetWidth): the stock panel opens with a quarter-second zoom, and the box on
+// the screen (getBoundingClientRect) is 8 % smaller while that runs, so a chart drawn then came out narrow and was stretched.
+function sizeChart(cv){ const r = cv.getBoundingClientRect(); const cssW = Math.max(240, Math.round(cv.offsetWidth || r.width || (cv.parentElement && cv.parentElement.clientWidth) || 620)); const dpr = Math.min(3, window.devicePixelRatio || 1);
   const cssH = S.lbA ? (S.pmode ? Math.max(520, Math.min(940, window.innerHeight - 130)) : Math.max(420, Math.round(window.innerHeight * 0.64))) : Math.round(cssW * (cssW < 500 ? 0.72 : 0.6));
   if(cv._W !== cssW || cv._H !== cssH || cv._dpr !== dpr){ cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr); cv.style.width = '100%'; cv.style.height = cssH + 'px'; cv._W = cssW; cv._H = cssH; cv._dpr = dpr; }
   return cv; }
