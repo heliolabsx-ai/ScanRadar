@@ -4,18 +4,20 @@
    that hold 70 % of them. The volume profile fills the same rows with traded volume. Prices are counted in paise, so a
    price on a row boundary lands in its own row. */
 (function (root) {
-  const MIN0 = 9 * 60 + 15, PERIOD = 30, VA = 0.7, IB_PERIODS = 2, TARGET = 0.0007, TICK = 5, LADDER = [5, 10, 20, 25];
+  const MIN0 = 9 * 60 + 15, PERIOD = 30, VA = 0.7, IB_PERIODS = 2, TARGET = 0.0007, ROW0 = 5, SMALL = [1, 2, 5], LADDER = [10, 20, 25, 50];
   const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
   const minOf = ts => { const m = /[T ](\d\d):(\d\d)/.exec(String(ts || '')); return m ? (+m[1]) * 60 + (+m[2]) - MIN0 : -1; };
   const paise = p => Math.round(p * 100);
 
-  // The row height in rupees for a price: about 0.07 % of it, on the ladder 1 / 2 / 2.5 / 5, never under one tick (5 paise).
-  // A day that moves 2 % is then 20 to 40 rows, whatever the stock costs.
+  // The row height in rupees for a price: about 0.07 % of it, on the ladder 1 / 2 / 2.5 / 5, never under one paisa (a stock
+  // under 250 rupees trades in steps of one paisa) and always a whole number of paise (so 1, 2 or 5 paise under ten).
+  // A day that moves 2 % is then 20 to 40 rows, whatever the stock costs. Without a price: 5 paise.
   function rowSize(price) {
     const want = +price * TARGET * 100;
-    if (!(want > TICK)) return TICK / 100;
+    if (!(want > 0)) return ROW0 / 100;
     const off = c => Math.abs(Math.log(c / want));
-    let best = TICK;
+    let best = SMALL[0];
+    SMALL.forEach(c => { if (off(c) < off(best)) best = c; });
     for (let k = 1; LADDER[0] * k <= want * 3; k *= 10) LADDER.forEach(s => { if (off(s * k) < off(best)) best = s * k; });
     return best / 100;
   }
@@ -55,7 +57,8 @@
   // periods, va (inside the value area). poc is the middle of the longest row (of equal rows the one nearer the middle of the
   // range, then the lower); val / vah are the lower and the upper edge of the value area, grown from the point of control two
   // rows at a time towards the heavier side (the upper one when equal) until it holds 70 % of the TPOs.
-  // ib = the first hour's high and low (periods A and B), done once C has begun.
+  // ib = the first hour's high and low (periods A and B), done once C has begun; null when no bar of the first hour is
+  // stored. from = the minute (since 09:15) at which the stored bars begin.
   function profile(mins, opts) {
     opts = opts || {};
     const period = opts.period || PERIOD, share = opts.va || VA, bars = collect(mins);
@@ -63,12 +66,12 @@
     const first = bars[0].b, last = bars[bars.length - 1].b, open = first.o != null ? first.o : first.l;
     const row = opts.row || rowSize(open), R = paise(row), idx = p => Math.floor(paise(p) / R);
     const lo = [], hi = [];
-    let ibh = null, ibl = null, H = -Infinity, L = Infinity, maxM = 0;
+    let ibh = null, ibl = null, H = -Infinity, L = Infinity, maxM = 0, minM = Infinity;
     bars.forEach(({ m, b }) => {
       const j = periodOf(m, period), a = idx(b.l), z = idx(b.h);
       lo[j] = lo[j] == null ? a : Math.min(lo[j], a); hi[j] = hi[j] == null ? z : Math.max(hi[j], z);
       if (j < IB_PERIODS) { ibh = ibh == null ? b.h : Math.max(ibh, b.h); ibl = ibl == null ? b.l : Math.min(ibl, b.l); }
-      H = Math.max(H, b.h); L = Math.min(L, b.l); maxM = Math.max(maxM, m);
+      H = Math.max(H, b.h); L = Math.min(L, b.l); maxM = Math.max(maxM, m); minM = Math.min(minM, m);
     });
     let i0 = Infinity, i1 = -Infinity;
     lo.forEach((a, j) => { i0 = Math.min(i0, a); i1 = Math.max(i1, hi[j]); });
@@ -79,7 +82,7 @@
     rows.forEach(r => { total += r.n; });
     const { poc, a, z, n } = area(rows, 'n', total, share);
     return { row, period, rows, total, periods: lo.length, pocRow: poc, poc: (poc.i * R + R / 2) / 100, val: rows[a].p, vah: (rows[z].i + 1) * R / 100, vaN: n,
-      ib: ibh == null ? null : { h: ibh, l: ibl, done: maxM >= IB_PERIODS * period }, open, hi: H, lo: L, last: last.c != null ? last.c : last.h };
+      ib: ibh == null ? null : { h: ibh, l: ibl, done: maxM >= IB_PERIODS * period }, open, hi: H, lo: L, last: last.c != null ? last.c : last.h, from: minM };
   }
 
   // The same session as volume at each price: the rows of the letters (the same row height, from the first price), each
@@ -110,10 +113,12 @@
 
   // The two ends of a profile. poor = two or more letters in the end row: the high (or the low) was met in more than one half
   // hour and left without a tail. tail = how many rows at that end hold one letter only (0 at a poor end). px = the day's
-  // high / low so far.
+  // high / low so far. While one half hour is all there is, nothing has turned the price away yet: no tail at either end.
+  // In a profile without a single row of two letters each end's tail is its own half hour's rows, not the whole profile.
   function ends(P) {
     if (!P || !P.rows.length) return null;
-    const side = (rows, px) => { let tail = 0; while (tail < rows.length && rows[tail].n === 1) tail++; return { px, poor: rows[0].n >= 2, n: rows[0].n, tail }; };
+    const j0 = P.rows[0].ps[0], many = P.rows.some(r => r.n > 1 || r.ps[0] !== j0), all1 = P.rows.every(r => r.n === 1);
+    const side = (rows, px) => { let tail = 0; while (many && tail < rows.length && rows[tail].n === 1 && (!all1 || rows[tail].ps[0] === rows[0].ps[0])) tail++; return { px, poor: rows[0].n >= 2, n: rows[0].n, tail }; };
     return { high: side(P.rows.slice().reverse(), P.hi), low: side(P.rows, P.lo) };
   }
 
@@ -167,13 +172,14 @@
     return { above, below, rf, ib, range: sub(P.hi, P.lo), extUp: done ? Math.max(0, sub(P.hi, P.ib.h)) : null, extDn: done ? Math.max(0, sub(P.ib.l, P.lo)) : null, upBy, dnBy };
   }
 
-  // The kind of day so far, by the first-hour rule (null until the first hour is over). An extension counts from one full row
-  // beyond the first hour. None = 'normal' (the first hour holds the day's range). One side: 'trend' when the day went beyond
+  // The kind of day so far, by the first-hour rule (null until the first hour is over). An extension counts from `minExt`
+  // beyond the first hour: one full row of the profile unless given (the chart gives the usual row, so that rows drawn two
+  // or five times as tall change nothing). None = 'normal' (the first hour holds the day's range). One side: 'trend' when the day went beyond
   // by the first hour's whole range or more and the last price is still in that third of the day's range, else 'variation'
   // (a normal variation). Both sides: 'neutral', or 'neutral-extreme' when the last price is in the top or the bottom quarter.
-  function dayType(P, st) {
+  function dayType(P, st, minExt) {
     if (!P || !st || st.extUp == null) return null;
-    const up = st.extUp >= P.row, dn = st.extDn >= P.row, at = st.range > 0 ? (P.last - P.lo) / st.range : 0.5;
+    const min = minExt || P.row, up = st.extUp >= min, dn = st.extDn >= min, at = st.range > 0 ? (P.last - P.lo) / st.range : 0.5;
     if (up && dn) return at >= 0.75 ? { type: 'neutral-extreme', dir: 'up' } : at <= 0.25 ? { type: 'neutral-extreme', dir: 'down' } : { type: 'neutral', dir: null };
     if (!up && !dn) return { type: 'normal', dir: null };
     const far = (up ? st.extUp : st.extDn) >= st.ib && (up ? at >= 2 / 3 : at <= 1 / 3);
@@ -197,20 +203,24 @@
     return P.vah > Q.vah ? 'overlap-higher' : 'overlap-lower';
   }
 
-  // Where a session opened against the session before (its value area val..vah and its range lo..hi).
+  // Where a session opened against the session before (its value area val..vah and its range lo..hi). The range is looked at
+  // first: the value area's edges are the edges of rows, so its lower edge can be under the low itself.
   function openWhere(open, Q) {
     if (open == null || !Q || Q.val == null) return null;
-    return open > Q.hi ? 'gap-up' : open > Q.vah ? 'above-value' : open >= Q.val ? 'in-value' : open >= Q.lo ? 'below-value' : 'gap-down';
+    return open > Q.hi ? 'gap-up' : open < Q.lo ? 'gap-down' : open > Q.vah ? 'above-value' : open >= Q.val ? 'in-value' : 'below-value';
   }
 
-  // Sessions oldest first, each {poc, lo, hi} (or null for a missing one): every session but the last with the first later
-  // session that traded at its point of control (by, null = still untouched).
+  // Sessions oldest first, each {poc, lo, hi, a, b} (or null for a missing one): every session but the last with the first
+  // later session that traded at its point of control (by, null = still untouched). a..b = the row of the point of control
+  // (its lower edge, and its upper edge, which is the next row's first price): a later session that traded anywhere in that
+  // row has touched it, short of the row's middle or not. Without a and b the price `poc` itself has to be traded.
   function untouched(list) {
     const out = [];
     (list || []).forEach((s, k) => {
       if (!s || k === list.length - 1) return;
       let by = null;
-      for (let n = k + 1; n < list.length && by == null; n++) if (list[n] && list[n].lo <= s.poc && list[n].hi >= s.poc) by = n;
+      const a = paise(s.a != null ? s.a : s.poc), b = s.b != null ? paise(s.b) : null;
+      for (let n = k + 1; n < list.length && by == null; n++) if (list[n] && paise(list[n].hi) >= a && (b == null ? paise(list[n].lo) <= a : paise(list[n].lo) < b)) by = n;
       out.push({ k, poc: s.poc, by });
     });
     return out;

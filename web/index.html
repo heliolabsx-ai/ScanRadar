@@ -13,8 +13,8 @@
 <script src="trades.js?v=5e3d8fa"></script>
 <script src="alarms.js?v=eb3a7a1"></script>
 <script src="structure.js?v=3c626a4"></script>
-<script src="tpo.js?v=ca005df"></script>
-<script src="tpo-chart.js?v=952d977"></script>
+<script src="tpo.js?v=fc035b9"></script>
+<script src="tpo-chart.js?v=76a850f"></script>
 <script src="practice.js?v=56630d7"></script>
 <script src="watchlist.js?v=fb15d1f"></script>
 <style>
@@ -508,7 +508,7 @@ $('theme').onclick = () => {
   document.documentElement.dataset.theme = next;
   try{ localStorage.setItem('theme', next); }catch(e){}
   if(S.view === 'patterns') renderPatternDetail(); else if(S.view === 'trades'){ if(S.tsel != null) renderTradeDrawer({full: true}); } else if(S.view === 'alarms'){ if(S.asel) renderAlarmPanel(); } else if(S.view === 'practice'){ if(PX.ses && PX.sym) pxRenderMain(true); } else renderDetail();
-  if(S.lbA) drawChart(S.lbA);      // an open stock panel is drawn in the theme's colours too
+  if(S.lbA && S.lbA._a) drawChart(S.lbA._a);      // an open stock panel is drawn in the theme's colours too
 };
 $('riskChip').onclick = () => { setView('trades'); openTradeSettings(); };   // S.risk = the server's max loss per trade (Trades settings)
 
@@ -695,11 +695,16 @@ function sizeChart(cv){ const r = cv.getBoundingClientRect(); const cssW = Math.
 window.addEventListener('resize', () => { if(S.lastA && panelEl().querySelector('canvas.chart')) drawChart(S.lastA); });
 // The n stored sessions strictly before `day`, oldest first (S.days is newest first).
 function prevSessions(day, n){ return (S.days || []).filter(d => d < day).slice().sort().slice(-n); }
+// `failed` on the answer = a session could not be read (the caller asks again). The cache keeps 40 sessions: one used again
+// is the newest again, and a session this call asked for is never dropped (the TPO profile asks for nine a stock).
 async function loadPrev(sym, day, n){
-  const want = prevSessions(day, n);
-  await Promise.all(want.map(async d => { const k = sym + '|' + d; if(chartCache.prev[k]) return; try{ const r = await api(`/api/candles/${sym}?day=${d}`); chartCache.prev[k] = r.candles || []; }catch(e){} }));
-  const keys = Object.keys(chartCache.prev); if(keys.length > 40) keys.slice(0, keys.length - 40).forEach(k => delete chartCache.prev[k]);
-  return want.map(d => ({day: d, candles: chartCache.prev[sym + '|' + d] || []}));
+  const want = prevSessions(day, n), mine = new Set(want.map(d => sym + '|' + d)); let failed = false;
+  await Promise.all(want.map(async d => { const k = sym + '|' + d, P = chartCache.prev;
+    if(P[k]){ const v = P[k]; delete P[k]; P[k] = v; return; }
+    try{ const r = await api(`/api/candles/${sym}?day=${d}`); chartCache.prev[k] = r.candles || []; }catch(e){ failed = true; } }));
+  const out = want.map(d => ({day: d, candles: chartCache.prev[sym + '|' + d] || []})); out.failed = failed;
+  const keys = Object.keys(chartCache.prev), over = keys.length - 40; if(over > 0) keys.filter(k => !mine.has(k)).slice(0, over).forEach(k => delete chartCache.prev[k]);
+  return out;
 }
 function vwapBySession(ms){ let d = null, pv = 0, vv = 0; return ms.map(c => { if(c.day !== d){ d = c.day; pv = 0; vv = 0; } pv += (c.h + c.l + c.c) / 3 * (c.v || 0); vv += c.v || 0; return vv ? pv / vv : c.c; }); }
 // The 1-minute series behind the chart: the shown sessions (S.cdays) and the structure's (one previous session + today), all cut at the as-of minute.
@@ -743,7 +748,7 @@ function drawProfile(a, cv){
   const ctx = cv.getContext('2d'), C = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
   S.lastA = a; sizeChart(cv); const dpr = cv._dpr || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const W = cv._W || cv.width, H = cv._H || cv.height, readout = panelEl().querySelector('.readout'), day = S.day || todayIST();
-  if(chartCache.key !== a.symbol + '|' + day || chartCache.prevKey !== a.symbol + '|' + day + '|' + PROF_LOAD){ ctx.clearRect(0, 0, W, H); ctx.font = '12px JetBrains Mono, monospace'; ctx.fillStyle = C('--muted'); ctx.fillText('loading the sessions…', 12, 30); if(readout) readout.textContent = ''; return; }
+  if(chartCache.key !== a.symbol + '|' + day || chartCache.prevKey !== a.symbol + '|' + day + '|' + PROF_LOAD){ ctx.clearRect(0, 0, W, H); ctx.font = '12px JetBrains Mono, monospace'; ctx.fillStyle = C('--muted'); ctx.fillText(chartCache.prevFail === a.symbol + '|' + day + '|' + PROF_LOAD ? 'the earlier sessions did not load · trying again' : 'loading the sessions…', 12, 30); if(readout) readout.textContent = ''; return; }
   chartCalc(a, chartSeries(), TFMIN[curTf()] || 5);      // the market structure for the level list beside the chart
   const M = profModel(a), w = profWin(), L = chartCache.pL = TC.layout(M, W, H, Object.assign({}, S.pv, w ? {lo: w.lo, hi: w.hi} : {}, {all: !!S.pall}));
   const cbg = getComputedStyle(cv).backgroundColor, rgb = (cbg.match(/[\d.]+/g) || []).map(Number), dark = rgb.length >= 3 ? rgb[0] + rgb[1] + rgb[2] < 384 : matchMedia('(prefers-color-scheme: dark)').matches;
@@ -813,7 +818,10 @@ async function loadAndDraw(a){
       const key = a.symbol + '|' + day;
       if(chartCache.key !== key || S.following){ const r = await api(`/api/candles/${a.symbol}?day=${day}`); if(chartCache.tok !== tok) return; chartCache.key = key; chartCache.data = r.candles; chartCache.ref = r.ref || {}; chartCache.delta = r.delta_available; chartCache.calc = null; }
       const want = profOn() ? PROF_LOAD : Math.max(1, S.cdays - 1), pk = a.symbol + '|' + day + '|' + want;
-      if(chartCache.prevKey !== pk){ const pl = await loadPrev(a.symbol, day, want); if(chartCache.tok !== tok) return; chartCache.prevList = pl; chartCache.prevKey = pk; chartCache.calc = null; }
+      if(chartCache.prevKey !== pk){ const pl = await loadPrev(a.symbol, day, want); if(chartCache.tok !== tok) return; chartCache.prevList = pl; chartCache.prevKey = pl.failed ? null : pk; chartCache.prevFail = pl.failed ? pk : null; chartCache.calc = null; chartCache.pm = null; }
+      clearTimeout(chartCache.retry);
+      if(chartCache.prevFail){ const n = chartCache.retryN = Math.min((chartCache.retryN || 0) + 1, 5); chartCache.retry = setTimeout(() => { if(chartCache.tok === tok && S.lastA === a && (!S.lbA || S.lbA._a === a)) loadAndDraw(a); }, Math.min(60000, 2500 * 2 ** n)); }
+      else chartCache.retryN = 0;
     }
   }catch(e){ return; }
   const stillCurrent = S.lbA ? S.lbA.symbol === a.symbol : S.view === 'practice' ? PX.sym === a.symbol : S.view === 'patterns' ? (S.psel && S.psel.symbol === a.symbol) : S.view === 'watch' ? S.wsel === a.symbol : S.view === 'trades' ? !!(tradeSel() && tradeSel().symbol === a.symbol) : S.view === 'alarms' ? !!(alarmSel() && alarmSel().symbol === a.symbol) : S.selected === a.symbol;
@@ -2011,12 +2019,12 @@ S.lbA = null; S.sp = null; S.hist = {};
 function openStockPanel(a){
   if(!a || !a.symbol) return;
   if(S.view === 'practice'){ pxPause(); a = {symbol: a.symbol, px: {trade: a.trade, markers: a.markers}}; }
-  S.lbA = {...a}; hoverIdx = null; S.cview = null; chartCache.calc = null; S.wlAt = 0;      // the Watchlist button reads the saved list afresh for a panel just opened
+  S.lbA = {...a}; hoverIdx = null; hoverXY = null; S.cview = null; chartCache.calc = null; chartCache.pm = null; chartCache.pL = null; S.wlAt = 0;      // the Watchlist button reads the saved list afresh for a panel just opened
   const lb = $('lightbox'); lb.hidden = false; $('lightboxBody').scrollTop = 0;
   renderStockPanel();
 }
 function closeChartBig(){
-  if(!S.lbA) return; S.lbA = null; S.sp = null; $('lightbox').hidden = true; hoverIdx = null; hoverXY = null; S.cview = null; chartCache.calc = null;
+  if(!S.lbA) return; S.lbA = null; S.sp = null; $('lightbox').hidden = true; hoverIdx = null; hoverXY = null; S.cview = null; chartCache.calc = null; chartCache.pm = null; chartCache.pL = null; clearTimeout(chartCache.retry);
   if(S.view === 'patterns') renderPatternDetail(); else if(S.view === 'watch'){ if(S.wsel) renderWatchDrawer(); } else if(S.view === 'trades'){ if(S.tsel != null) renderTradeDrawer({full: true}); } else if(S.view === 'alarms'){ if(S.asel) renderAlarmPanel(); } else if(S.view === 'practice') pxRenderMain(true); else renderDetail();
 }
 $('lbClose').onclick = closeChartBig;
@@ -2138,11 +2146,11 @@ function fillStructureUI(){
   const lv = w ? [['PDH', w.prev_high], ['R2', w.R2], ['R1', w.R1], ['PIVOT', w.P], ['PC', w.prev_close], ['S1', w.S1], ['S2', w.S2], ['PDL', w.prev_low], ['VWAP', w.vwap]] : (chartCache.ref && chartCache.ref.prev_high ? [['PDH', chartCache.ref.prev_high], ['PC', chartCache.ref.prev_close], ['PDL', chartCache.ref.prev_low]] : []);
   if(st && st.upLevel != null) lv.push(['SWING H', st.upLevel]); if(st && st.dnLevel != null) lv.push(['SWING L', st.dnLevel]);
   const pdMid = AK.midLevel(row, w); if(pdMid != null) lv.push(['PD MID', pdMid]);
-  const pm = profOn() && chartCache.pm && chartCache.pm.sym === sym && chartCache.pm.hasToday ? chartCache.pm : null, pmT = pm && pm.sessions[pm.sessions.length - 1], pmY = pm && pm.sessions[pm.sessions.length - 2];      // the TPO profile view: its own model, the last session and the one before
+  const pm = profOn() && chartCache.pm && chartCache.pm.sym === sym && chartCache.pm.day === day && chartCache.pm.at === at && chartCache.pm.hasToday ? chartCache.pm : null, pmT = pm && pm.sessions[pm.sessions.length - 1], pmY = pm && pm.sessions[pm.sessions.length - 2];      // the TPO profile view: its own model, the last session and the one before
   const tcc = !pm && (S.ov.tpo || S.ov.vp) && chartCache.calc && chartCache.calc.sym === sym ? chartCache.calc : null, tpo = pm ? pmT.P : S.ov.tpo && tcc && tcc.tpo, tpy = pm ? pmY && pmY.P : S.ov.tpo && tcc && tcc.tpoPrev, vp = pm ? pmT.V : S.ov.vp && tcc && tcc.vp, vpy = pm ? pmY && pmY.V : S.ov.vp && tcc && tcc.vpPrev;      // the TPO and volume-profile chips' levels, from the chart's own calculation
   if(tpo) lv.push(['POC', tpo.poc], ['VAH', tpo.vah], ['VAL', tpo.val]); if(tpy) lv.push(['yPOC', tpy.poc], ['yVAH', tpy.vah], ['yVAL', tpy.val]);
   if(vp) lv.push(['VPOC', vp.poc]); if(vpy) lv.push(['yVPOC', vpy.poc]);
-  const en = pm ? pmT.E : tpo && tcc.ends, eny = pm ? pmY && pmY.E : tpy && tcc.endsPrev, endWord = (e, out) => !e ? '<b class="mut">—</b>' : e.poor ? (out ? '<b class="mut">taken out</b>' : '<b style="color:var(--amber)">poor</b>') : `<b>tail ${e.tail}</b>`;      // the two ends of the letters: poor, or how many rows of single letters
+  const en = pm ? pmT.E : tpo && tcc.ends, eny = pm ? pmY && pmY.E : tpy && tcc.endsPrev, endWord = (e, out) => !e ? '<b class="mut">—</b>' : e.poor ? (out ? '<b class="mut">taken out</b>' : '<b style="color:var(--amber)">poor</b>') : e.tail ? `<b>tail ${e.tail}</b>` : '<b class="mut" title="one half hour so far">—</b>';      // the two ends of the letters: poor, or how many rows of single letters
   const vaWord = (p, q) => { const x = q && TP.where(p, q.val, q.vah); return x ? `<b>${x}</b>` : '<b class="mut">—</b>'; };
   const lad = px != null ? AK.ladder(lv.filter(x => x[1] != null), px) : lv.filter(x => x[1] != null).map(([name, value]) => ({name, value}));
   const LC = Object.assign({'SWING H': '--accent', 'SWING L': '--accent', POC: '--tpo', VAH: '--tpo', VAL: '--tpo', yPOC: '--tpo', yVAH: '--tpo', yVAL: '--tpo', VPOC: '--vp', yVPOC: '--vp'}, LADC);

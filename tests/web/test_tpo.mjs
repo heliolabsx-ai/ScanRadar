@@ -12,8 +12,14 @@ const bar = (m, l, h, extra = {}) => ({ m, o: l, h, l, c: h, v: 10, ...extra });
 const fill = (m0, m1, l, h) => { const out = []; for (let m = m0; m <= m1; m++) out.push(bar(m, l, h)); return out; };
 const rowOf = (P, p) => P.rows.find(r => r.p === p);
 
-test('the row is about 0.07 % of the price, on a 1 / 2 / 2.5 / 5 ladder, never under one tick', () => {
-  assert.equal(T.rowSize(40), 0.05);
+test('the row is about 0.07 % of the price, on a 1 / 2 / 2.5 / 5 ladder, never under one paisa', () => {
+  // a stock under 250 rupees trades in steps of one paisa: IDEA's whole day can be 24 paise
+  assert.equal(T.rowSize(11), 0.01);
+  assert.equal(T.rowSize(19), 0.01);
+  assert.equal(T.rowSize(31), 0.02);
+  assert.equal(T.rowSize(40), 0.02);      // never 0.025: a row is a whole number of paise
+  assert.equal(T.rowSize(60), 0.05);
+  assert.equal(T.rowSize(3), 0.01);
   assert.equal(T.rowSize(100), 0.05);
   assert.equal(T.rowSize(250), 0.2);
   assert.equal(T.rowSize(600), 0.5);
@@ -177,10 +183,17 @@ test('poor low: the mirror; a long tail counts its rows', () => {
   assert.deepEqual(E.high, { px: 107.5, poor: false, n: 1, tail: 4 });
 });
 
-test('ends: one half hour alone is a tail at both ends, and no profile gives none', () => {
+test('ends: one half hour alone has no tail and no poor end yet, and no profile gives none', () => {
+  // nothing has turned the price away from either end until a second half hour has traded
   const E = T.ends(T.profile(fill(0, 20, 100, 102.5), { row: 1 }));
-  assert.equal(E.high.poor, false); assert.equal(E.low.poor, false); assert.equal(E.high.tail, 3); assert.equal(E.low.tail, 3);
+  assert.deepEqual(E.high, { px: 102.5, poor: false, n: 1, tail: 0 }); assert.deepEqual(E.low, { px: 100, poor: false, n: 1, tail: 0 });
   assert.equal(T.ends(null), null);
+});
+
+test('ends: half hours that never share a row: each end is the tail of its own half hour, not of the whole profile', () => {
+  // A 100..102, B 103..106: no row holds two letters
+  const E = T.ends(T.profile([...fill(0, 29, 100, 102.5), ...fill(30, 59, 103, 106.5)], { row: 1 }));
+  assert.equal(E.low.tail, 3); assert.equal(E.high.tail, 4); assert.equal(E.low.poor, false); assert.equal(E.high.poor, false);
 });
 
 // ---- delta at each price: the buy/sell split on the rows of the volume profile ----
@@ -317,4 +330,35 @@ test('a point of control stays untouched until a later session trades at it', ()
   assert.deepEqual(T.untouched(list), [{ k: 0, poc: 100, by: null }, { k: 1, poc: 120, by: 2 }, { k: 2, poc: 112, by: null }]);
   assert.deepEqual(T.untouched([{ poc: 100, lo: 95, hi: 105 }]), []);
   assert.deepEqual(T.untouched([null, { poc: 100, lo: 95, hi: 105 }, { poc: 104, lo: 100, hi: 108 }]), [{ k: 1, poc: 100, by: 2 }]);
+});
+
+// ---- fixes after the review of 28 Dec 2026 ----
+test('the profile says at which minute its bars begin', () => {
+  assert.equal(T.profile(fill(0, 40, 100, 102), { row: 1 }).from, 0);
+  assert.equal(T.profile(fill(25, 90, 100, 102), { row: 1 }).from, 25);
+  assert.equal(T.profile([bar(70, 100, 101), bar(65, 100, 101)], { row: 1 }).from, 65);      // whatever the order of the bars
+});
+
+test('day type: the smallest extension that counts can be given, so that taller rows on the screen change nothing', () => {
+  // first hour 1,300-1,310, the day 1,296-1,314.50: beyond it on both sides, whatever the height of a row
+  const mins = [...fill(0, 59, 1300, 1310), ...fill(60, 120, 1304, 1314.5), ...fill(121, 200, 1296, 1306), bar(201, 1304, 1305)];
+  const P = T.profile(mins, { row: 5 }), st = T.stats(P, T.periods(mins, { row: 5 }));
+  assert.deepEqual(T.dayType(P, st), { type: 'normal', dir: null });      // by its own rows of 5 neither side is a row beyond
+  assert.deepEqual(T.dayType(P, st, 1), { type: 'neutral', dir: null });
+});
+
+test("an open under yesterday's low is a gap down even when the value area's bottom row starts lower", () => {
+  // yesterday's low of 1,300.60 is in the row 1,300-1,301, so the value area's lower edge reads 1,300
+  const Q = { val: 1300, vah: 1310, lo: 1300.6, hi: 1309.4 };
+  assert.equal(T.openWhere(1300.2, Q), 'gap-down'); assert.equal(T.openWhere(1300.6, Q), 'in-value');
+  assert.equal(T.openWhere(1309.8, Q), 'gap-up'); assert.equal(T.openWhere(1309.4, Q), 'in-value');
+});
+
+test('a point of control is touched by a later session that trades anywhere in its row', () => {
+  // the row 60.10-60.15 (a = its lower edge, b = its upper edge, which belongs to the next row); its middle is 60.125
+  const s = { poc: 60.125, a: 60.1, b: 60.15, lo: 59.5, hi: 61 }, by = later => T.untouched([s, later])[0].by;
+  assert.equal(by({ poc: 59.8, lo: 59.4, hi: 60.1 }), 1);      // a high of exactly 60.10 is in the row
+  assert.equal(by({ poc: 60.4, lo: 60.14, hi: 60.9 }), 1);      // so is a low of 60.14, short of the middle
+  assert.equal(by({ poc: 60.4, lo: 60.15, hi: 60.9 }), null);      // 60.15 is the next row
+  assert.equal(by({ poc: 59.8, lo: 59.4, hi: 60.05 }), null);
 });

@@ -47,18 +47,18 @@ test('build: rows two or five times the usual height', () => {
 });
 
 test('fit: every shown session when its rows are then tall enough for letters', () => {
-  const M = C.build([D2, D3]);      // 1,320 to 1,330, two rows of room either side
-  assert.deepEqual(C.fit(M, 2, 14 * 7.4 + 1), { lo: 1318, hi: 1332, all: true });
-  assert.deepEqual(C.fit(M, 5, 400), { lo: 1318, hi: 1332, all: true });
+  const M = C.build([D2, D3]);      // 1,320 to 1,330, three rows of room either side (the high and the low are written there)
+  assert.deepEqual(C.fit(M, 2, 16 * 7.4 + 1), { lo: 1317, hi: 1333, all: true });
+  assert.deepEqual(C.fit(M, 5, 400), { lo: 1317, hi: 1333, all: true });
 });
 
 test('fit: else the last session whole, with as much of the one before as letters allow', () => {
-  const M = C.build([D1, D3]);      // 1,300-1,310 and 1,322-1,329: 33 rows with the padding
-  assert.deepEqual(C.fit(M, 2, 400), { lo: 1298, hi: 1331, all: true });
-  const v = C.fit(M, 2, 20 * 7.4);      // letters for 20 rows: the last session (1,320 to 1,331 padded) stays inside
-  assert.ok(Math.abs(v.hi - v.lo - 20) < 1e-9); assert.ok(v.lo <= 1320 && v.hi >= 1331 - 1e-9); assert.equal(v.all, undefined);
-  assert.deepEqual(C.fit(M, 2, 5 * 7.4), { lo: 1320, hi: 1331 });      // not even the last session fits in letters: it is shown whole
-  assert.deepEqual(C.fit(M, 2, 5 * 7.4, true), { lo: 1298, hi: 1331, all: true });      // asked for everything
+  const M = C.build([D1, D3]);      // 1,300-1,310 and 1,322-1,329: 35 rows with the padding
+  assert.deepEqual(C.fit(M, 2, 400), { lo: 1297, hi: 1332, all: true });
+  const v = C.fit(M, 2, 20 * 7.4);      // letters for 20 rows: the last session (1,319 to 1,332 padded) stays inside
+  assert.ok(Math.abs(v.hi - v.lo - 20) < 1e-9); assert.ok(v.lo <= 1319 && v.hi >= 1332 - 1e-9); assert.equal(v.all, undefined);
+  assert.deepEqual(C.fit(M, 2, 5 * 7.4), { lo: 1319, hi: 1332 });      // not even the last session fits in letters: it is shown whole
+  assert.deepEqual(C.fit(M, 2, 5 * 7.4, true), { lo: 1297, hi: 1332, all: true });      // asked for everything
   assert.equal(C.fit(C.build([]), 3, 400), null);
 });
 
@@ -219,4 +219,57 @@ test('layout: a window fitted to the smallest row that takes letters draws lette
   const M = C.build([H1, H2]), L = C.layout(M, 900, 650, { ...VIEW, n: 2 });
   assert.equal(L.all, false); assert.ok(Math.abs(L.slots[1].rh - C.LETTER_MIN) < 1e-6);      // the rows are exactly as tall as letters need
   assert.equal(L.slots[1].mode, 'letters');
+});
+
+// ---- fixes after the review of 28 Dec 2026 ----
+const of = (M, k) => (C.read(M, x => x.toFixed(2)).find(r => r.k === k) || {}).v;
+// first hour 1,300-1,310, then up to 1,314.50 in C and down to 1,296 in E
+const BOTH = { day: '2026-12-24', mins: [...fill(0, 59, 1300, 1310), ...fill(60, 120, 1304, 1314.5), ...fill(121, 200, 1296, 1306), ...fill(201, 201, 1304, 1305)] };
+
+test('build: the kind of day does not change with the height of a row on the screen', () => {
+  const t1 = C.build([BOTH]).sessions[0].type;
+  assert.deepEqual(t1, { type: 'neutral', dir: null });
+  assert.deepEqual(C.build([BOTH], { mul: 2 }).sessions[0].type, t1); assert.deepEqual(C.build([BOTH], { mul: 5 }).sessions[0].type, t1);
+});
+
+test('read: how far the day went beyond its first hour is said at any row height, and also when it is under one row', () => {
+  assert.equal(of(C.build([BOTH]), 'beyond it'), '↑ 4.50 (0.5×) by C · ↓ 4.00 (0.4×) by E');
+  assert.equal(of(C.build([BOTH], { mul: 5 }), 'beyond it'), '↑ 4.50 (0.5×) by C · ↓ 4.00 (0.4×) by E');
+  const small = C.build([{ day: '2026-12-24', mins: [...fill(0, 59, 1300, 1310), ...fill(60, 100, 1304, 1310.4)] }]);
+  assert.equal(of(small, 'day type so far'), 'normal'); assert.equal(of(small, 'beyond it'), '↑ 0.40, under one row');
+  const none = C.build([{ day: '2026-12-24', mins: [...fill(0, 59, 1300, 1310), ...fill(60, 100, 1304, 1308)] }]);
+  assert.equal(of(none, 'beyond it'), 'not so far');
+});
+
+test('read: bars that begin after the first hour, or part of the way into it, are said to', () => {
+  const late = C.build([{ day: '2026-12-24', mins: fill(70, 300, 1322, 1326) }]);
+  assert.equal(of(late, 'day type so far'), 'first hour not stored'); assert.equal(of(late, 'first hour'), undefined); assert.equal(of(late, 'beyond it'), undefined);
+  const part = C.build([{ day: '2026-12-24', mins: [...fill(25, 59, 1322, 1326), ...fill(60, 100, 1324, 1329)] }]);
+  assert.equal(of(part, 'first hour'), '4.00 · bars from 09:40');
+  assert.equal(of(C.build([D3]), 'first hour'), '4.00');
+});
+
+test('build: a point of control is touched by a later session that trades in its row, short of its middle or not', () => {
+  // the 22nd: its point of control is the row 1,305-1,306; the 24th trades down to 1,305.80, inside that row and above its middle
+  assert.deepEqual(C.build([D1, { day: '2026-12-24', mins: fill(0, 100, 1305.8, 1312) }]).naked, []);
+  assert.deepEqual(C.build([D1, { day: '2026-12-24', mins: fill(0, 100, 1306, 1312) }]).naked, [{ k: 0, day: '2026-12-22', poc: 1305.5 }]);      // 1,306 is the next row
+});
+
+test('the short form of a price keeps the decimals its row needs', () => {
+  assert.equal(C.shortDp(25), 0); assert.equal(C.shortDp(1), 0); assert.equal(C.shortDp(2.5), 1); assert.equal(C.shortDp(0.5), 1);
+  assert.equal(C.shortDp(0.2), 1); assert.equal(C.shortDp(0.25), 2); assert.equal(C.shortDp(0.05), 2);
+});
+
+test('fit: when more than half of the shown sessions would be out of sight, every session is shown whole', () => {
+  // two sessions far above the last one (1,322-1,329): a window for letters would hold the last session alone
+  const F1 = { day: '2026-12-21', mins: fill(0, 374, 1400, 1410) }, F2 = { day: '2026-12-22', mins: fill(0, 374, 1405, 1415) };
+  assert.deepEqual(C.fit(C.build([F1, F2, D3]), 3, 20 * 7.4), { lo: 1319, hi: 1418, all: true });
+  // one of two out of sight is not more than half: the last session keeps its letters, as before
+  const v = C.fit(C.build([D1, D3]), 2, 20 * 7.4);
+  assert.equal(v.all, undefined); assert.ok(Math.abs(v.hi - v.lo - 20) < 1e-9);
+});
+
+test('read: an extension that is a small part of the first hour is said as under a tenth of it, never as 0.0', () => {
+  const M = C.build([{ day: '2026-12-24', mins: [...fill(0, 59, 1300, 1340), ...fill(60, 100, 1310, 1341.5)] }]);
+  assert.equal(of(M, 'beyond it'), '↑ 1.50 (<0.1×) by C');
 });

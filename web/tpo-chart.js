@@ -15,6 +15,9 @@
   const dayParts = d => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(d || '')); if (!m) return null; return { dow: DOW[new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()], dd: +m[3], mon: MON[+m[2] - 1] }; };
   const shortDay = d => { const p = dayParts(d); return p ? `${p.dd} ${p.mon}` : String(d); };
   const longDay = d => { const p = dayParts(d); return p ? `${p.dow} ${p.dd} ${p.mon}` : String(d); };
+  // How many decimals the short form of a price keeps: those its row needs (a row of 0.05 or 0.25 two, of 0.5 or 2.5 one), so a
+  // stock of fifty rupees never reads "VA 50–50".
+  const shortDp = row => { const p = Math.round(row * 100); return p % 100 === 0 ? 0 : p % 10 === 0 ? 1 : 2; };
   const hhmm = m => { const t = MIN0 + m; return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
   const signed = (x, K) => (x > 0 ? '+' : x < 0 ? '−' : '') + K(Math.abs(x));
   const mOf = b => { if (b.m != null) return b.m; const m = /[T ](\d\d):(\d\d)/.exec(String(b.ts || '')); return m ? (+m[1]) * 60 + (+m[2]) - MIN0 : -1; };
@@ -28,17 +31,17 @@
   // area as they stood at the end of each of its half hours (the last entry is the session's own).
   function build(list, opts) {
     const mul = (opts && opts.mul) || 1, sessions = [], have = (list || []).filter(s => s.mins && s.mins.length), P0 = have.length ? TP.profile(have[have.length - 1].mins) : null;
-    const row = P0 ? Math.round(P0.row * 100 * mul) / 100 : 0, o = { row };
+    const base = P0 ? P0.row : 0, row = P0 ? Math.round(base * 100 * mul) / 100 : 0, o = { row };
     if (P0) have.forEach(s => {
       const P = TP.profile(s.mins, o);
       if (!P) return;
       const V = TP.volume(s.mins, o), per = TP.periods(s.mins, o), st = TP.stats(P, per);
       let acc = 0;
-      sessions.push({ day: s.day, mins: s.mins, row, P, V, per, st, E: TP.ends(P), type: TP.dayType(P, st), sing: TP.singles(P), cvd: per.map(q => q.d == null ? null : (acc += q.d)), delta: V ? V.delta : null, vol: V ? V.total : 0 });
+      sessions.push({ day: s.day, mins: s.mins, row, base, P, V, per, st, E: TP.ends(P), type: TP.dayType(P, st, base), sing: TP.singles(P), cvd: per.map(q => q.d == null ? null : (acc += q.d)), delta: V ? V.delta : null, vol: V ? V.total : 0 });
     });
     const T = sessions[sessions.length - 1];
     if (T) T.dev = T.per.map((q, i) => { if (i === T.per.length - 1) return { j: q.j, poc: T.P.poc, val: T.P.val, vah: T.P.vah }; const D = TP.profile(T.mins.filter(b => mOf(b) < (q.j + 1) * TP.PERIOD), { row: T.row }); return { j: q.j, poc: D.poc, val: D.val, vah: D.vah }; });
-    const naked = TP.untouched(sessions.map(s => ({ poc: s.P.poc, lo: s.P.lo, hi: s.P.hi }))).filter(u => u.by == null).map(u => ({ k: u.k, day: sessions[u.k].day, poc: u.poc }));
+    const naked = TP.untouched(sessions.map(s => ({ poc: s.P.poc, lo: s.P.lo, hi: s.P.hi, a: s.P.pocRow.p, b: s.P.pocRow.p + row }))).filter(u => u.by == null).map(u => ({ k: u.k, day: sessions[u.k].day, poc: u.poc }));
     return { sessions, naked, mul };
   }
 
@@ -52,18 +55,21 @@
     return (model._comp = V ? Object.assign(V, { n: S.length }) : null);
   }
 
-  // The price window for the last n sessions on a plot Hp pixels high: all of them (two rows of room either side) when their
+  // The price window for the last n sessions on a plot Hp pixels high: all of them (three rows of room either side, where
+  // the high and the low are written) when their
   // rows are then tall enough for letters, or when `all` asks for it; else the last session whole with as much of the one
-  // before as letters allow; a last session too tall even for that is shown whole.
+  // before as letters allow; a last session too tall even for that is shown whole. A window that would leave more than half
+  // of the shown sessions out of sight altogether is not taken: every session is then shown whole.
   function fit(model, n, Hp, all) {
     const S = model.sessions.slice(-Math.max(1, n || 1));
     if (!S.length) return null;
-    const T = S[S.length - 1], pad = T.row * 2, lo = Math.min(...S.map(s => s.P.lo)) - pad, hi = Math.max(...S.map(s => s.P.hi)) + pad, span = Hp / LETTER_MIN * T.row;
+    const T = S[S.length - 1], pad = T.row * 3, lo = Math.min(...S.map(s => s.P.lo)) - pad, hi = Math.max(...S.map(s => s.P.hi)) + pad, span = Hp / LETTER_MIN * T.row;
     if (all || hi - lo <= span) return { lo, hi, all: true };
     const tlo = T.P.lo - pad, thi = T.P.hi + pad, Y = S[S.length - 2];
-    if (thi - tlo >= span || !Y) return { lo: tlo, hi: thi };
+    const seen = w => S.filter(s => s.P.lo > w.hi || s.P.hi < w.lo).length * 2 > S.length ? { lo, hi, all: true } : w;
+    if (thi - tlo >= span || !Y) return seen({ lo: tlo, hi: thi });
     const mid = (Math.min(tlo, Y.P.lo) + Math.max(thi, Y.P.hi)) / 2, a = Math.max(thi - span, Math.min(tlo, mid - span / 2));
-    return { lo: a, hi: a + span };
+    return seen({ lo: a, hi: a + span });
   }
 
   // Where everything goes on a canvas W x H (CSS pixels). view: n sessions, the switches split / vol / delta, and a price
@@ -160,14 +166,15 @@
     const S = model.sessions, T = S[S.length - 1], Yd = S[S.length - 2], out = [];
     if (!T) return out;
     const st = T.st, P = T.P, done = !!(P.ib && P.ib.done);
-    out.push({ k: 'day type so far', v: TP.typeLabel(T.type) || 'first hour not over' });
+    out.push({ k: 'day type so far', v: TP.typeLabel(T.type) || (P.ib ? 'first hour not over' : 'first hour not stored') });
     if (Yd) out.push({ k: 'open', v: OPEN[TP.openWhere(P.open, Yd.P)] });
     if (st.ib != null) {
       const ibs = S.slice(0, -1).filter(s => s.P.ib && s.P.ib.done).map(s => s.st.ib), avg = ibs.reduce((t, x) => t + x, 0) / (ibs.length || 1);
-      out.push({ k: 'first hour', v: fmt(st.ib) + (!done ? ' so far' : ibs.length >= 3 && avg > 0 ? ` · ${(st.ib / avg).toFixed(1)}× its ${ibs.length}-session average` : '') });
+      const late = P.from >= 5;      // the stored bars begin part of the way into the first hour: its range is of those bars only
+      out.push({ k: 'first hour', v: fmt(st.ib) + (!done ? ' so far' : '') + (late ? ` · bars from ${hhmm(P.from)}` : done && ibs.length >= 3 && avg > 0 ? ` · ${(st.ib / avg).toFixed(1)}× its ${ibs.length}-session average` : '') });
     }
     if (st.extUp != null) {
-      const part = (e, by, ar) => e >= T.row ? `${ar} ${fmt(e)} (${st.ib > 0 ? (e / st.ib).toFixed(1) : '—'}×)${by ? ' by ' + by : ''}` : '';
+      const part = (e, by, ar) => !(e > 0) ? '' : e >= T.base ? `${ar} ${fmt(e)} (${!(st.ib > 0) ? '—' : e / st.ib < 0.05 ? '<0.1' : (e / st.ib).toFixed(1)}×)${by ? ' by ' + by : ''}` : `${ar} ${fmt(e)}, under one row`;      // under one usual row it does not count for the kind of day
       out.push({ k: 'beyond it', v: [part(st.extUp, st.upBy, '↑'), part(st.extDn, st.dnBy, '↓')].filter(Boolean).join(' · ') || 'not so far' });
     }
     if (Yd) out.push({ k: 'value vs yesterday', v: MIG[TP.migration(P, Yd.P)] });
@@ -261,7 +268,7 @@
           const step = (key, al, w, dash) => { ctx.strokeStyle = th.tpo; ctx.globalAlpha = al; ctx.lineWidth = w; ctx.setLineDash(dash); ctx.beginPath();
             s.dev.forEach((d, i) => { const y = clamp(Y(d[key]), pT, yEnd), xa = sp.x0 + d.j * sp.col, xb = i === s.dev.length - 1 ? sp.x0 + sp.w : sp.x0 + s.dev[i + 1].j * sp.col; if (i) ctx.lineTo(xa, y); else ctx.moveTo(xa, y); ctx.lineTo(xb, y); });
             ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1; ctx.globalAlpha = 1; };
-          step('vah', .45, 1, [2, 2]); step('val', .45, 1, [2, 2]); step('poc', .85, 1.5, []);
+          step('vah', .4, 1, [2, 2]); step('val', .4, 1, [2, 2]); step('poc', .7, 1.5, []);
         }
         if (sp.mode === 'letters') {
           font(sl.fs); const adv = ctx.measureText('M').width, base = sl.fs * .36;
@@ -287,6 +294,10 @@
       hl(P.poc, lx + P.pocRow.n * unit + 3, sl.x1 - 3, th.tpo, [], .9, 1.2);
       hl(P.vah, lx - 2, lx + lw, th.tpo, [4, 3], .6); hl(P.val, lx - 2, lx + lw, th.tpo, [4, 3], .6);
 
+      // a session that is out of the price window altogether says where it is
+      if (P.lo > hi || P.hi < lo) { const up = P.lo > hi, rg = `${fmt(P.lo)}–${fmt(P.hi)}`; font(10); ctx.fillStyle = th.muted;
+        ctx.fillText(fitT(up ? [`↑ above · ${rg}`, `↑ ${rg}`, `↑ ${fmt(P.lo)}`, '↑'] : [`↓ below · ${rg}`, `↓ ${rg}`, `↓ ${fmt(P.hi)}`, '↓'], ww - 10), sl.x0 + 6, up ? pT + 12 : yEnd - 6); }
+
       // the first hour as a bar before the letters with a tick at the open, and a mark at the close (the last price so far)
       const ibx = Math.round(lx - 4) + .5;
       if (P.ib) { ctx.strokeStyle = th.fg; ctx.globalAlpha = .65; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(ibx, Math.max(pT, Y(P.ib.h))); ctx.lineTo(ibx, Math.min(yEnd, Y(P.ib.l)));
@@ -295,9 +306,15 @@
 
       // marks: a poor high or low (an amber cap, named when there is room), a tail of two rows or more (a bar beside it:
       // selling at the high, buying at the low), single prints named when their band is tall enough
+      const top = P.rows[P.rows.length - 1], bot = P.rows[0];
+      {      // the session's high and low, written beyond the two ends of the letters where they fit
+        font(9); const tH = fmt(P.hi), tL = fmt(P.lo), yH = yT(top.i) - 5, yL = yB(bot.i) + 10;
+        ctx.fillStyle = th.fg; ctx.globalAlpha = sl.last ? .8 : .55;
+        if (Math.max(ctx.measureText(tH).width, ctx.measureText(tL).width) <= lw + 4) { if (yH - 8 >= pT) ctx.fillText(tH, lx - 2, yH); if (yL <= yEnd - 1) ctx.fillText(tL, lx - 2, yL); }
+        ctx.globalAlpha = 1;
+      }
       if (o.marks !== false && s.E) {
         font(9);
-        const top = P.rows[P.rows.length - 1], bot = P.rows[0];
         [[s.E.high, top, true], [s.E.low, bot, false]].forEach(([e, r, high]) => {
           const wr = r.n * unit, yy = high ? yT(r.i) - 1.5 : yB(r.i) + 1.5;
           if (e.poor) { ctx.strokeStyle = th.amber; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(lx - 2, yy); ctx.lineTo(lx + Math.max(wr, 12) + 2, yy); ctx.stroke(); ctx.lineWidth = 1;
@@ -358,7 +375,7 @@
     // five lines of numbers under every session, each in the longest wording its width has room for
     font(10);
     L.slots.forEach(sl => {
-      const s = model.sessions[sl.k], P = s.P, st = s.st, w = sl.x1 - sl.x0 - 10, x = sl.x0 + 6, f0 = p => fmt(p, 0), rf = (st.rf > 0 ? '+' : st.rf < 0 ? '−' : '') + Math.abs(st.rf);
+      const s = model.sessions[sl.k], P = s.P, st = s.st, w = sl.x1 - sl.x0 - 10, x = sl.x0 + 6, f0 = p => fmt(p, shortDp(s.row)), rf = (st.rf > 0 ? '+' : st.rf < 0 ? '−' : '') + Math.abs(st.rf);
       const ibT = st.ib == null ? '' : ` · IB ${fmt(st.ib)}`, vp = s.V ? ` · VPOC ${fmt(s.V.poc)}` : '', dT = s.delta == null ? '' : ` · Δ ${signed(s.delta, K)}`;
       const lines = [
         [`range ${fmt(st.range)}${ibT}`, `R ${fmt(st.range)}${ibT}`, `range ${fmt(st.range)}`, `R ${f0(st.range)}`],
@@ -387,5 +404,5 @@
     ctx.restore();
   }
 
-  root.ScanTPOChart = { build, composite, fit, layout, hit, describe, read, zoom, pan, draw, shortDay, longDay, LETTER_MIN };
+  root.ScanTPOChart = { build, composite, fit, layout, hit, describe, read, zoom, pan, draw, shortDay, longDay, shortDp, LETTER_MIN };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
