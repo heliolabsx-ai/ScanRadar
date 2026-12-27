@@ -7,16 +7,17 @@
   const dayOf = ts => String(ts || '').slice(0, 10);
 
   // 1-minute candles (any number of sessions, in time order; `stub` = the forming as-of bar) → bars of `tf` minutes,
-  // anchored at 09:15 per session. Each bar: day, slot, m (start minute), o h l c v oi, n (minutes seen), i (index), stub.
+  // anchored at 09:15 per session. Each bar: day, slot, m (start minute), o h l c v oi, d (buying minus selling volume, null when
+  // none is stored), n (minutes seen), i (index), stub.
   function resample(mins, tf) {
     const out = []; let cur = null;
     (mins || []).forEach(b => {
       const day = b.day || dayOf(b.ts), m = b.m != null ? b.m : minOf(b.ts), slot = Math.floor(m / tf);
       if (!cur || cur.day !== day || cur.slot !== slot) {
-        cur = { day, slot, m: slot * tf, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v || 0, oi: b.oi, n: 1, i: out.length, stub: !!b.stub };
+        cur = { day, slot, m: slot * tf, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v || 0, oi: b.oi, d: b.d != null ? b.d : null, n: 1, i: out.length, stub: !!b.stub };
         out.push(cur);
       } else {
-        cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.v += b.v || 0; cur.oi = b.oi != null ? b.oi : cur.oi; cur.n++; cur.stub = !!b.stub;
+        cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.v += b.v || 0; cur.oi = b.oi != null ? b.oi : cur.oi; if (b.d != null) cur.d = (cur.d || 0) + b.d; cur.n++; cur.stub = !!b.stub;
       }
     });
     return out;

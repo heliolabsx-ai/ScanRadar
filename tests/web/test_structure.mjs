@@ -145,3 +145,11 @@ test('follow: going back in time the window goes back with the last bar, never p
   near(X.follow({ a: -0.5, b: 375.5, n: 375 }, 46), { a: -0.5, b: 375.5 });                  // the whole day stays the whole day
   near(X.follow(X.follow({ a: -0.5, b: 525.2, n: 376 }, 300), 376), { a: -0.5, b: 525.2 });  // back and forth ends where it began
 });
+
+test('resample adds up the buy/sell split of a candle and leaves it empty when none is stored', () => {
+  const day = '2026-12-18';
+  const mins = [bar(day, hm(0), 10, 11, 9, 10, { d: 30 }), bar(day, hm(1), 10, 11, 9, 10, { d: -50 }), bar(day, hm(2), 10, 11, 9, 10, { d: null }),
+    bar(day, hm(5), 10, 11, 9, 10), bar(day, hm(6), 10, 11, 9, 10, { d: null }), bar(day, hm(10), 10, 11, 9, 10, { d: 0 })];
+  const b = X.resample(mins, 5);
+  assert.deepEqual(b.map(x => x.d), [-20, null, 0]);
+});

@@ -113,3 +113,84 @@ test('where the price is against a value area', () => {
   assert.equal(T.where(101, 101, 106), 'inside'); assert.equal(T.where(106, 101, 106), 'inside');
   assert.equal(T.where(null, 101, 106), null); assert.equal(T.where(103, null, 106), null);
 });
+
+// ---- volume profile: the same rows as the letters, filled with traded volume ----
+const vrow = (V, p) => V.rows.find(r => r.p === p);
+
+test('volume profile: a minute spreads its volume evenly over the rows it touched', () => {
+  const V = T.volume([bar(0, 100, 102.5, { v: 300 }), bar(1, 102, 102.5, { v: 100 })], { row: 1 });
+  assert.deepEqual(V.rows.map(r => [r.p, r.v]), [[100, 100], [101, 100], [102, 200]]);
+  assert.equal(V.total, 400); assert.equal(V.row, 1);
+});
+
+test('volume profile: its rows are the rows of the letters', () => {
+  const mins = [...fill(0, 29, 100, 104.5), ...fill(30, 59, 102, 106.5), ...fill(60, 89, 103, 105.5)];
+  const P = T.profile(mins, { row: 1 }), V = T.volume(mins, { row: 1 });
+  assert.deepEqual(V.rows.map(r => r.p), P.rows.map(r => r.p));
+  assert.equal(Math.round(V.total), 900);
+});
+
+test('volume profile: point of control is the row with the most volume, the value area holds 70 % of it', () => {
+  const V = T.volume([bar(0, 100, 100.5, { v: 50 }), bar(1, 101, 101.5, { v: 100 }), bar(2, 102, 102.5, { v: 500 }), bar(3, 103, 103.5, { v: 250 }), bar(4, 104, 104.5, { v: 60 }), bar(5, 105, 105.5, { v: 40 })], { row: 1 });
+  assert.equal(V.pocRow.p, 102); assert.equal(V.poc, 102.5);
+  assert.equal(V.val, 102); assert.equal(V.vah, 105);                    // 500, then the two rows above (310) beat the two below (150): 810 of 1,000
+  assert.deepEqual(V.rows.filter(r => r.va).map(r => r.p), [102, 103, 104]);
+  assert.equal(V.vaV, 810);
+});
+
+test('volume profile: equal rows give the one nearer the middle of the range, then the lower', () => {
+  const V = T.volume([bar(0, 100, 100.5, { v: 90 }), bar(1, 101, 101.5, { v: 90 }), bar(2, 102, 102.5, { v: 10 }), bar(3, 103, 103.5, { v: 90 })], { row: 1 });
+  assert.equal(V.pocRow.p, 101);
+});
+
+test('volume profile: a bar without volume (the forming stub) keeps its row and adds nothing', () => {
+  const V = T.volume([bar(0, 100, 100.5, { v: 80 }), bar(1, 103, 103.5, { v: 0 })], { row: 1 });
+  assert.deepEqual(V.rows.map(r => [r.p, r.v]), [[100, 80], [101, 0], [102, 0], [103, 0]]);
+  assert.equal(V.pocRow.p, 100); assert.equal(V.val, 100); assert.equal(V.vah, 101);
+});
+
+test('volume profile: the row comes from the first price, as for the letters, and bars may carry ts', () => {
+  const V = T.volume([{ ts: '2026-12-18T09:15:00+05:30', o: 1300, h: 1301.5, l: 1300, c: 1301, v: 40 }]);
+  assert.equal(V.row, 1); assert.deepEqual(V.rows.map(r => [r.p, r.v]), [[1300, 20], [1301, 20]]);
+});
+
+test('volume profile: no bars or no volume at all give none', () => {
+  assert.equal(T.volume([]), null); assert.equal(T.volume(null), null);
+  assert.equal(T.volume([bar(0, 100, 101, { v: 0 })], { row: 1 }), null);
+  assert.equal(T.volume([{ m: -2, o: 10, h: 10, l: 10, c: 10, v: 50 }]), null);
+});
+
+// ---- the two ends of the letters: a poor high or low, or a tail ----
+test('poor high: two or more letters in the top row; a tail is the single letters at an end', () => {
+  // A trades 100..104, B 102..104 (the same top row), C 101..103; the bottom row holds A alone
+  const P = T.profile([...fill(0, 29, 100, 104.5), ...fill(30, 59, 102, 104.5), ...fill(60, 89, 101, 103.5)], { row: 1 });
+  const E = T.ends(P);
+  assert.deepEqual(E.high, { px: 104.5, poor: true, n: 2, tail: 0 });
+  assert.deepEqual(E.low, { px: 100, poor: false, n: 1, tail: 1 });
+});
+
+test('poor low: the mirror; a long tail counts its rows', () => {
+  // A 100..103, B 100..102 (the same bottom row), C 101..107: rows 104..107 hold C alone
+  const P = T.profile([...fill(0, 29, 100, 103.5), ...fill(30, 59, 100, 102.5), ...fill(60, 89, 101, 107.5)], { row: 1 });
+  const E = T.ends(P);
+  assert.deepEqual(E.low, { px: 100, poor: true, n: 2, tail: 0 });
+  assert.deepEqual(E.high, { px: 107.5, poor: false, n: 1, tail: 4 });
+});
+
+test('ends: one half hour alone is a tail at both ends, and no profile gives none', () => {
+  const E = T.ends(T.profile(fill(0, 20, 100, 102.5), { row: 1 }));
+  assert.equal(E.high.poor, false); assert.equal(E.low.poor, false); assert.equal(E.high.tail, 3); assert.equal(E.low.tail, 3);
+  assert.equal(T.ends(null), null);
+});
+
+// ---- delta at each price: the buy/sell split on the rows of the volume profile ----
+test('volume profile: the buy/sell split of a minute is spread over its rows like its volume', () => {
+  const V = T.volume([bar(0, 100, 101.5, { v: 200, d: 60 }), bar(1, 101, 101.5, { v: 100, d: -90 }), bar(2, 102, 102.5, { v: 50 })], { row: 1 });
+  assert.deepEqual(V.rows.map(r => [r.p, r.d]), [[100, 30], [101, -60], [102, 0]]);
+  assert.equal(V.delta, -30); assert.equal(V.dTop, 60);
+});
+
+test('volume profile: a session without a stored buy/sell split has no delta', () => {
+  const V = T.volume([bar(0, 100, 101.5, { v: 200 }), bar(1, 101, 101.5, { v: 100, d: 0 }), bar(2, 101, 101.5, { v: 100, d: null })], { row: 1 });
+  assert.equal(V.delta, null); assert.equal(V.dTop, 0); assert.deepEqual(V.rows.map(r => r.d), [0, 0]);
+});

@@ -1,7 +1,8 @@
-/* TPO (time-price-opportunity) profile of one session: pure functions (tested in node). Rendering lives in index.html.
-   The session is cut into 30-minute periods from 09:15 (A, B, C ... M); a period prints one TPO in every price row
-   between its low and its high. Point of control = the row with the most TPOs; value area = the rows around it
-   that hold 70 % of them. Prices are counted in paise, so a price on a row boundary lands in its own row. */
+/* TPO (time-price-opportunity) profile and volume profile of one session: pure functions (tested in node). Rendering lives
+   in index.html. The session is cut into 30-minute periods from 09:15 (A, B, C ... M); a period prints one TPO in every
+   price row between its low and its high. Point of control = the row with the most TPOs; value area = the rows around it
+   that hold 70 % of them. The volume profile fills the same rows with traded volume. Prices are counted in paise, so a
+   price on a row boundary lands in its own row. */
 (function (root) {
   const MIN0 = 9 * 60 + 15, PERIOD = 30, VA = 0.7, IB_PERIODS = 2, TARGET = 0.0007, TICK = 5, LADDER = [5, 10, 20, 25];
   const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
@@ -22,6 +23,33 @@
   const periodOf = (m, period) => Math.floor(m / (period || PERIOD));
   const letter = j => LETTERS[((j % LETTERS.length) + LETTERS.length) % LETTERS.length];
 
+  // The bars of a session that count: from the bell on, with a high and a low.
+  function collect(mins) {
+    const bars = [];
+    (mins || []).forEach(b => { const m = b.m != null ? b.m : minOf(b.ts); if (m >= 0 && b.h != null && b.l != null) bars.push({ m, b }); });
+    return bars;
+  }
+
+  // The heaviest row by `key` (of equal rows the one nearer the middle of the range, then the lower) and the value area around
+  // it: grown two rows at a time towards the heavier side (the upper one when equal) until it holds `share` of `total`; empty
+  // rows at its edges are cut off. Marks the rows (va) and returns the row, the area's first and last row index and its sum.
+  function area(rows, key, total, share) {
+    const mid = (rows[0].i + rows[rows.length - 1].i) / 2, top = rows.length - 1;
+    let poc = null;
+    rows.forEach(r => { if (r[key] && (!poc || r[key] > poc[key] || (r[key] === poc[key] && Math.abs(r.i - mid) < Math.abs(poc.i - mid)))) poc = r; });
+    if (!poc) return null;
+    const sum = (from, to) => { let s = 0; for (let k = from; k <= to; k++) s += rows[k][key]; return s; };
+    let a = poc.i - rows[0].i, z = a, n = poc[key];
+    while (n < total * share && (a > 0 || z < top)) {
+      const u = Math.min(top, z + 2), d = Math.max(0, a - 2), up = z < top ? sum(z + 1, u) : -1, dn = a > 0 ? sum(d, a - 1) : -1;
+      if (up >= dn) { n += up; z = u; } else { n += dn; a = d; }
+    }
+    while (!rows[z][key]) z--;
+    while (!rows[a][key]) a++;
+    for (let k = a; k <= z; k++) rows[k].va = true;
+    return { poc, a, z, n };
+  }
+
   // One session's 1-minute bars (m = minutes since 09:15, or ts) → its profile, or null without a bar.
   // rows: lowest first, every row between the day's low and high: p (the row's lower edge), n TPOs, s their letters, ps their
   // periods, va (inside the value area). poc is the middle of the longest row (of equal rows the one nearer the middle of the
@@ -30,8 +58,7 @@
   // ib = the first hour's high and low (periods A and B), done once C has begun.
   function profile(mins, opts) {
     opts = opts || {};
-    const period = opts.period || PERIOD, share = opts.va || VA, bars = [];
-    (mins || []).forEach(b => { const m = b.m != null ? b.m : minOf(b.ts); if (m >= 0 && b.h != null && b.l != null) bars.push({ m, b }); });
+    const period = opts.period || PERIOD, share = opts.va || VA, bars = collect(mins);
     if (!bars.length) return null;
     const first = bars[0].b, last = bars[bars.length - 1].b, open = first.o != null ? first.o : first.l;
     const row = opts.row || rowSize(open), R = paise(row), idx = p => Math.floor(paise(p) / R);
@@ -48,24 +75,50 @@
     const rows = [];
     for (let i = i0; i <= i1; i++) rows.push({ i, p: i * R / 100, n: 0, s: '', ps: [], va: false });
     lo.forEach((a, j) => { for (let i = a; i <= hi[j]; i++) { const r = rows[i - i0]; r.n++; r.s += letter(j); r.ps.push(j); } });
-    const mid = (i0 + i1) / 2;
-    let poc = null, total = 0;
-    rows.forEach(r => { total += r.n; if (r.n && (!poc || r.n > poc.n || (r.n === poc.n && Math.abs(r.i - mid) < Math.abs(poc.i - mid)))) poc = r; });
-    const top = rows.length - 1, sum = (from, to) => { let s = 0; for (let k = from; k <= to; k++) s += rows[k].n; return s; };
-    let a = poc.i - i0, z = a, n = poc.n;
-    while (n < total * share && (a > 0 || z < top)) {
-      const u = Math.min(top, z + 2), d = Math.max(0, a - 2), up = z < top ? sum(z + 1, u) : -1, dn = a > 0 ? sum(d, a - 1) : -1;
-      if (up >= dn) { n += up; z = u; } else { n += dn; a = d; }
-    }
-    while (!rows[z].n) z--;
-    while (!rows[a].n) a++;
-    for (let k = a; k <= z; k++) rows[k].va = true;
+    let total = 0;
+    rows.forEach(r => { total += r.n; });
+    const { poc, a, z, n } = area(rows, 'n', total, share);
     return { row, period, rows, total, periods: lo.length, pocRow: poc, poc: (poc.i * R + R / 2) / 100, val: rows[a].p, vah: (rows[z].i + 1) * R / 100, vaN: n,
       ib: ibh == null ? null : { h: ibh, l: ibl, done: maxM >= IB_PERIODS * period }, open, hi: H, lo: L, last: last.c != null ? last.c : last.h };
+  }
+
+  // The same session as volume at each price: the rows of the letters (the same row height, from the first price), each
+  // minute's volume spread evenly over the rows that minute touched (the feed gives no finer split). poc = the middle of the
+  // row with the most volume, val / vah = the edges of the rows around it that hold 70 % of the volume. null without volume.
+  // Each row also carries d, its share of the buying minus selling volume (a minute's split spread like its volume): delta =
+  // the session's total, null when no minute has a split stored (a backfilled day); dTop = the largest |d| of a row.
+  function volume(mins, opts) {
+    opts = opts || {};
+    const bars = collect(mins);
+    if (!bars.length) return null;
+    const first = bars[0].b, open = first.o != null ? first.o : first.l;
+    const row = opts.row || rowSize(open), R = paise(row), idx = p => Math.floor(paise(p) / R);
+    let i0 = Infinity, i1 = -Infinity, total = 0, delta = null, dTop = 0;
+    bars.forEach(({ b }) => { i0 = Math.min(i0, idx(b.l)); i1 = Math.max(i1, idx(b.h)); total += b.v > 0 ? b.v : 0; });
+    if (!(total > 0)) return null;
+    const rows = [];
+    for (let i = i0; i <= i1; i++) rows.push({ i, p: i * R / 100, v: 0, d: 0, va: false });
+    bars.forEach(({ b }) => {
+      const a = idx(b.l), z = idx(b.h), k = z - a + 1;
+      if (b.v > 0) for (let i = a; i <= z; i++) rows[i - i0].v += b.v / k;
+      if (b.d) { delta = (delta || 0) + b.d; for (let i = a; i <= z; i++) rows[i - i0].d += b.d / k; }
+    });
+    rows.forEach(r => { dTop = Math.max(dTop, Math.abs(r.d)); });
+    const { poc, a, z, n } = area(rows, 'v', total, opts.va || VA);
+    return { row, rows, total, pocRow: poc, poc: (poc.i * R + R / 2) / 100, val: rows[a].p, vah: (rows[z].i + 1) * R / 100, vaV: n, delta, dTop };
+  }
+
+  // The two ends of a profile. poor = two or more letters in the end row: the high (or the low) was met in more than one half
+  // hour and left without a tail. tail = how many rows at that end hold one letter only (0 at a poor end). px = the day's
+  // high / low so far.
+  function ends(P) {
+    if (!P || !P.rows.length) return null;
+    const side = (rows, px) => { let tail = 0; while (tail < rows.length && rows[tail].n === 1) tail++; return { px, poor: rows[0].n >= 2, n: rows[0].n, tail }; };
+    return { high: side(P.rows.slice().reverse(), P.hi), low: side(P.rows, P.lo) };
   }
 
   // Where a price is against a value area: 'above', 'inside' (its edges included) or 'below'.
   function where(px, val, vah) { return px == null || val == null || vah == null ? null : px > vah ? 'above' : px < val ? 'below' : 'inside'; }
 
-  root.ScanTPO = { profile, rowSize, periodOf, letter, where, PERIOD, VA };
+  root.ScanTPO = { profile, volume, ends, rowSize, periodOf, letter, where, PERIOD, VA };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
