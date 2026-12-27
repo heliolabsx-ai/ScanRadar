@@ -120,5 +120,101 @@
   // Where a price is against a value area: 'above', 'inside' (its edges included) or 'below'.
   function where(px, val, vah) { return px == null || val == null || vah == null ? null : px > vah ? 'above' : px < val ? 'below' : 'inside'; }
 
-  root.ScanTPO = { profile, volume, ends, rowSize, periodOf, letter, where, PERIOD, VA };
+  // The half hours of a session one by one, in order, only those with a bar: j, its letter s, high h and low l, open o and
+  // close c, volume v, buying minus selling volume d (null in every half hour when the session has no split stored), and its
+  // rows a..z on the grid of the letters (the same row height, from the first price).
+  function periods(mins, opts) {
+    opts = opts || {};
+    const period = opts.period || PERIOD, bars = collect(mins);
+    if (!bars.length) return [];
+    const first = bars[0].b, open = first.o != null ? first.o : first.l;
+    const R = paise(opts.row || rowSize(open)), idx = p => Math.floor(paise(p) / R), by = {};
+    let split = false;
+    bars.forEach(({ m, b }) => {
+      const j = periodOf(m, period), q = by[j] || (by[j] = { j, s: letter(j), h: b.h, l: b.l, o: b.o != null ? b.o : b.l, c: null, v: 0, d: 0 });
+      q.h = Math.max(q.h, b.h); q.l = Math.min(q.l, b.l); q.c = b.c != null ? b.c : b.h; q.v += b.v > 0 ? b.v : 0;
+      if (b.d) { q.d += b.d; split = true; }
+    });
+    return Object.keys(by).map(Number).sort((x, y) => x - y).map(j => { const q = by[j]; q.a = idx(q.l); q.z = idx(q.h); if (!split) q.d = null; return q; });
+  }
+
+  // Single prints: runs of `min` or more rows that hold one letter only and touch neither end of the profile (a run at an end
+  // is that end's tail). lo = the lower edge of the run's lowest row, hi = the upper edge of its highest, s = its letters.
+  function singles(P, min) {
+    if (!P || !P.rows.length) return [];
+    const need = min || 2, rows = P.rows, out = [];
+    for (let k = 0; k < rows.length; k++) {
+      if (rows[k].n !== 1) continue;
+      let e = k; while (e + 1 < rows.length && rows[e + 1].n === 1) e++;
+      if (k > 0 && e < rows.length - 1 && e - k + 1 >= need) { let s = ''; for (let i = k; i <= e; i++) if (!s.includes(rows[i].s)) s += rows[i].s; out.push({ lo: rows[k].p, hi: paise(rows[e].p + P.row) / 100, rows: e - k + 1, s }); }
+      k = e;
+    }
+    return out;
+  }
+
+  // Counts of a profile. above / below = the letters above and below the row of the point of control. rf = the rotation
+  // factor: for every half hour after the first, +1 for a higher high than the half hour before and -1 for a lower one, the
+  // same for its low. ib = the first hour's range; once the first hour is over, extUp / extDn = how far the day went above its
+  // high and below its low (0 = not at all) and upBy / dnBy = the letters of the half hours that made a new high or a new low
+  // out there. Before that they are null and ''. range = the day's high minus its low.
+  function stats(P, per) {
+    if (!P || !P.rows.length) return null;
+    let above = 0, below = 0, rf = 0, upBy = '', dnBy = '';
+    P.rows.forEach(r => { if (r.i > P.pocRow.i) above += r.n; else if (r.i < P.pocRow.i) below += r.n; });
+    (per || []).forEach((q, k) => { if (!k) return; const b = per[k - 1]; rf += Math.sign(q.h - b.h) + Math.sign(q.l - b.l); });
+    const sub = (x, y) => (paise(x) - paise(y)) / 100, ib = P.ib ? sub(P.ib.h, P.ib.l) : null, done = !!(P.ib && P.ib.done);
+    if (done) { let H = P.ib.h, L = P.ib.l; (per || []).forEach(q => { if (q.j < IB_PERIODS) return; if (q.h > H) { H = q.h; upBy += q.s; } if (q.l < L) { L = q.l; dnBy += q.s; } }); }
+    return { above, below, rf, ib, range: sub(P.hi, P.lo), extUp: done ? Math.max(0, sub(P.hi, P.ib.h)) : null, extDn: done ? Math.max(0, sub(P.ib.l, P.lo)) : null, upBy, dnBy };
+  }
+
+  // The kind of day so far, by the first-hour rule (null until the first hour is over). An extension counts from one full row
+  // beyond the first hour. None = 'normal' (the first hour holds the day's range). One side: 'trend' when the day went beyond
+  // by the first hour's whole range or more and the last price is still in that third of the day's range, else 'variation'
+  // (a normal variation). Both sides: 'neutral', or 'neutral-extreme' when the last price is in the top or the bottom quarter.
+  function dayType(P, st) {
+    if (!P || !st || st.extUp == null) return null;
+    const up = st.extUp >= P.row, dn = st.extDn >= P.row, at = st.range > 0 ? (P.last - P.lo) / st.range : 0.5;
+    if (up && dn) return at >= 0.75 ? { type: 'neutral-extreme', dir: 'up' } : at <= 0.25 ? { type: 'neutral-extreme', dir: 'down' } : { type: 'neutral', dir: null };
+    if (!up && !dn) return { type: 'normal', dir: null };
+    const far = (up ? st.extUp : st.extDn) >= st.ib && (up ? at >= 2 / 3 : at <= 1 / 3);
+    return { type: far ? 'trend' : 'variation', dir: up ? 'up' : 'down' };
+  }
+  function typeLabel(t) {
+    if (!t) return '';
+    const arrow = t.dir === 'up' ? ' ↑' : t.dir === 'down' ? ' ↓' : '';
+    return t.type === 'variation' ? 'normal variation' + arrow : t.type === 'trend' ? 'trend' + arrow : t.type === 'neutral-extreme' ? 'neutral, ending ' + (t.dir === 'up' ? 'high' : 'low') : t.type;
+  }
+
+  // A value area against the one before it: 'higher' / 'lower' (no overlap), 'inside' (within it), 'outside' (wider on both
+  // sides), 'overlap-higher' / 'overlap-lower' (overlapping, its top above / not above the old top), 'unchanged'.
+  function migration(P, Q) {
+    if (!P || !Q || P.val == null || Q.val == null) return null;
+    if (P.val === Q.val && P.vah === Q.vah) return 'unchanged';
+    if (P.val >= Q.vah) return 'higher';
+    if (P.vah <= Q.val) return 'lower';
+    if (P.val >= Q.val && P.vah <= Q.vah) return 'inside';
+    if (P.val < Q.val && P.vah > Q.vah) return 'outside';
+    return P.vah > Q.vah ? 'overlap-higher' : 'overlap-lower';
+  }
+
+  // Where a session opened against the session before (its value area val..vah and its range lo..hi).
+  function openWhere(open, Q) {
+    if (open == null || !Q || Q.val == null) return null;
+    return open > Q.hi ? 'gap-up' : open > Q.vah ? 'above-value' : open >= Q.val ? 'in-value' : open >= Q.lo ? 'below-value' : 'gap-down';
+  }
+
+  // Sessions oldest first, each {poc, lo, hi} (or null for a missing one): every session but the last with the first later
+  // session that traded at its point of control (by, null = still untouched).
+  function untouched(list) {
+    const out = [];
+    (list || []).forEach((s, k) => {
+      if (!s || k === list.length - 1) return;
+      let by = null;
+      for (let n = k + 1; n < list.length && by == null; n++) if (list[n] && list[n].lo <= s.poc && list[n].hi >= s.poc) by = n;
+      out.push({ k, poc: s.poc, by });
+    });
+    return out;
+  }
+
+  root.ScanTPO = { profile, volume, ends, periods, singles, stats, dayType, typeLabel, migration, openWhere, untouched, rowSize, periodOf, letter, where, PERIOD, VA };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
