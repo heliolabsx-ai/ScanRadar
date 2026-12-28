@@ -2,7 +2,7 @@ import datetime as dt
 import pandas as pd, pytest
 from replay import parse_replay_args, snapshot_from_frames, ReplayError
 from history import stability
-from conftest import synthetic_day, IST
+from conftest import synthetic_day, strict_json, IST
 
 
 def test_parse_replay_args():
@@ -22,6 +22,21 @@ def test_snapshot_from_frames_uses_stub():
     snap = snapshot_from_frames({"X": d}, {"X": ref}, at)
     row = (snap["bulls"] + snap["bears"])[0]
     assert snap["mode"] == "replay" and row["price"] == float(d[d.ts == at].open.iloc[0])
+
+
+def test_snapshot_at_the_first_minute_is_strict_json():
+    # The replay slider's left end. As of 09:15 nothing has traded: every view is one flat stub bar without volume.
+    at = pd.Timestamp("2026-10-16 09:15", tz=IST)
+    days = {"UP": synthetic_day(seed=1, base_price=100.0), "DOWN": synthetic_day(seed=2, base_price=550.0)}
+    frames = {s: d[d.ts <= at].reset_index(drop=True) for s, d in days.items()}          # what load_day(upto=at) reads
+    refs = {"UP": {"prev_close": 99.0, "prev_high": 101.0, "prev_low": 97.0, "prev_oi": 990_000, "avg_vol_1m": 2500, "sector": "IT"},
+            "DOWN": {"prev_close": 555.5, "prev_high": 560.0, "prev_low": 545.0, "prev_oi": 990_000, "avg_vol_1m": 2500, "sector": "BANK"}}
+    snap = snapshot_from_frames(frames, refs, at)
+    strict_json(snap)                                                # the route's 500 was this ValueError
+    rows = {r["symbol"]: r for r in snap["bulls"] + snap["bears"]}
+    assert (rows["UP"]["price"], rows["UP"]["vwap"]) == (100.0, 100.0)                   # the open: the only price seen so far
+    assert (rows["DOWN"]["price"], rows["DOWN"]["vwap"]) == (550.0, 550.0)
+    assert (snap["n_bull"], snap["n_bear"], snap["last_bar"]) == (1, 1, "09:15")
 
 
 def test_snapshot_from_frames_none_when_empty():

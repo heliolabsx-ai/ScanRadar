@@ -38,6 +38,13 @@ def day() -> pd.DataFrame:
     return synthetic_day()
 
 
+def strict_json(body) -> str:
+    """The body as the API answers it: its JSON encoder refuses NaN and infinity, and the ValueError raised here is the
+    route's 500 (numpy scalars pass, as they do through the routes' own `default=float`)."""
+    import json
+    return json.dumps(body, default=float, allow_nan=False)
+
+
 def shaped_day(rel_pcts, base: float = 100.0, prev_close: float | None = None, oi=None, vol=None,
                noise: float = 0.0004, seed: int = 7, day: str = DAY, drop_bars=()):
     """A 1-minute day whose 5-minute closes follow `rel_pcts` (percent vs `base`), with

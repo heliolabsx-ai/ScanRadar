@@ -18,8 +18,9 @@ def analyse(sym: str, df: pd.DataFrame, ref: dict) -> dict | None:
     ph, pl = float(ref["prev_high"]), float(ref["prev_low"])
     pct = (c / pc - 1) * 100
     tp = (df.high + df.low + df.close) / 3
-    cum_v = df.volume.cumsum().replace(0, np.nan)
-    vwap = float((tp * df.volume).cumsum().iloc[-1] / cum_v.iloc[-1]) if cum_v.iloc[-1] else c
+    vol = df.volume.cumsum().iloc[-1]
+    # nothing traded yet (the as-of stub of a first minute, a stock that has not opened): the VWAP is the price, not 0/0
+    vwap = float((tp * df.volume).cumsum().iloc[-1] / vol) if vol > 0 else c
     oi_now = int(df.oi.iloc[-1]) if df.oi.iloc[-1] else int(ref.get("prev_oi") or 0)
     prev_oi = int(ref.get("prev_oi") or 0)
     oi_pct = (oi_now / prev_oi - 1) * 100 if prev_oi else 0.0
