@@ -25,6 +25,9 @@
   const periodOf = (m, period) => Math.floor(m / (period || PERIOD));
   const letter = j => LETTERS[((j % LETTERS.length) + LETTERS.length) % LETTERS.length];
 
+  // A half hour is finished once its last minute is among the stored bars (last = the minute of the last one).
+  const finished = (j, last, period) => last >= (j + 1) * period - 1;
+
   // The bars of a session that count: from the bell on, with a high and a low.
   function collect(mins) {
     const bars = [];
@@ -58,7 +61,8 @@
   // range, then the lower); val / vah are the lower and the upper edge of the value area, grown from the point of control two
   // rows at a time towards the heavier side (the upper one when equal) until it holds 70 % of the TPOs.
   // ib = the first hour's high and low (periods A and B), done once C has begun; null when no bar of the first hour is
-  // stored. from = the minute (since 09:15) at which the stored bars begin.
+  // stored. from = the minute (since 09:15) at which the stored bars begin. held = the half hours that hold a bar, fin = those
+  // of them whose last minute is stored (a half hour that has only begun says little yet).
   function profile(mins, opts) {
     opts = opts || {};
     const period = opts.period || PERIOD, share = opts.va || VA, bars = collect(mins);
@@ -81,7 +85,9 @@
     let total = 0;
     rows.forEach(r => { total += r.n; });
     const { poc, a, z, n } = area(rows, 'n', total, share);
-    return { row, period, rows, total, periods: lo.length, pocRow: poc, poc: (poc.i * R + R / 2) / 100, val: rows[a].p, vah: (rows[z].i + 1) * R / 100, vaN: n,
+    let held = 0, fin = 0;
+    lo.forEach((a, j) => { held++; if (finished(j, maxM, period)) fin++; });
+    return { row, period, rows, total, periods: lo.length, held, fin, pocRow: poc, poc: (poc.i * R + R / 2) / 100, val: rows[a].p, vah: (rows[z].i + 1) * R / 100, vaN: n,
       ib: ibh == null ? null : { h: ibh, l: ibl, done: maxM >= IB_PERIODS * period }, open, hi: H, lo: L, last: last.c != null ? last.c : last.h, from: minM };
   }
 
@@ -127,20 +133,26 @@
 
   // The half hours of a session one by one, in order, only those with a bar: j, its letter s, high h and low l, open o and
   // close c, volume v, buying minus selling volume d (null in every half hour when the session has no split stored), and its
-  // rows a..z on the grid of the letters (the same row height, from the first price).
+  // rows a..z on the grid of the letters (the same row height, from the first price). oi = the open interest at its end and
+  // doi = its change over the half hour (the first one against the session's first bar); both null when none is stored.
+  // done = its last minute is stored (false for the half hour still forming).
   function periods(mins, opts) {
     opts = opts || {};
     const period = opts.period || PERIOD, bars = collect(mins);
     if (!bars.length) return [];
     const first = bars[0].b, open = first.o != null ? first.o : first.l;
     const R = paise(opts.row || rowSize(open)), idx = p => Math.floor(paise(p) / R), by = {};
-    let split = false;
+    let split = false, oi0 = null, last = 0;
     bars.forEach(({ m, b }) => {
-      const j = periodOf(m, period), q = by[j] || (by[j] = { j, s: letter(j), h: b.h, l: b.l, o: b.o != null ? b.o : b.l, c: null, v: 0, d: 0 });
+      last = Math.max(last, m);
+      const j = periodOf(m, period), q = by[j] || (by[j] = { j, s: letter(j), h: b.h, l: b.l, o: b.o != null ? b.o : b.l, c: null, v: 0, d: 0, oi: null, doi: null });
       q.h = Math.max(q.h, b.h); q.l = Math.min(q.l, b.l); q.c = b.c != null ? b.c : b.h; q.v += b.v > 0 ? b.v : 0;
       if (b.d) { q.d += b.d; split = true; }
+      if (b.oi > 0) { q.oi = b.oi; if (oi0 == null) oi0 = b.oi; }
     });
-    return Object.keys(by).map(Number).sort((x, y) => x - y).map(j => { const q = by[j]; q.a = idx(q.l); q.z = idx(q.h); if (!split) q.d = null; return q; });
+    let was = oi0;
+    return Object.keys(by).map(Number).sort((x, y) => x - y).map(j => { const q = by[j]; q.a = idx(q.l); q.z = idx(q.h); q.done = finished(j, last, period); if (!split) q.d = null;
+      if (q.oi != null && was != null) { q.doi = q.oi - was; was = q.oi; } return q; });
   }
 
   // Single prints: runs of `min` or more rows that hold one letter only and touch neither end of the profile (a run at an end
@@ -226,6 +238,136 @@
     return out;
   }
 
+  // How a session opened, by a fixed rule on its first half hour (one-minute bars): up / dn = how far the price went above and
+  // below the open, as shares of that half hour's range; cl = where its last price is in that range. 'drive' = it left the
+  // open at once (under 12 % the other way) and holds (the last price in the far 40 %); 'test-drive' = a first move of up to
+  // 40 % the other way, then through the open and holding; 'rejection-reverse' = a first move of over 40 %, rejected and
+  // reversed through the open; 'auction' = anything else (both ways around the open). dir = the way it ended up going.
+  // null until fifteen minutes are in (named after five, it was another type at 09:45 in half of 300 real stock-sessions,
+  // after fifteen in 38 %); done once a bar after the half hour is stored (until then it can still change). null too when the
+  // stored bars begin after the first five minutes: their first price is not the open.
+  const OPEN_MIN = 30, OPEN_FIRST = 15, OPEN_LATE = 5, OPEN_TINY = 0.12, OPEN_TEST = 0.4, OPEN_HOLD = 0.6;
+  function openType(mins, opts) {
+    const win = (opts && opts.window) || OPEN_MIN, bars = collect(mins), w = bars.filter(x => x.m < win);
+    if (!w.length || w[0].m >= OPEN_LATE || w[w.length - 1].m < OPEN_FIRST - 1) return null;
+    const O = w[0].b.o != null ? w[0].b.o : w[0].b.l, last = w[w.length - 1].b, C = last.c != null ? last.c : last.h, done = bars[bars.length - 1].m >= win;
+    let H = -Infinity, L = Infinity, tH = 0, tL = 0;
+    w.forEach(({ m, b }) => { if (b.h > H) { H = b.h; tH = m; } if (b.l < L) { L = b.l; tL = m; } });
+    const R = H - L;
+    if (!(R > 0)) return { type: 'auction', dir: null, done };
+    const up = (H - O) / R, dn = (O - L) / R, cl = (C - L) / R;
+    if (dn <= OPEN_TINY && cl >= OPEN_HOLD) return { type: 'drive', dir: 'up', done };
+    if (up <= OPEN_TINY && cl <= 1 - OPEN_HOLD) return { type: 'drive', dir: 'down', done };
+    if (C > O && cl >= OPEN_HOLD && tL < tH) return { type: dn <= OPEN_TEST ? 'test-drive' : 'rejection-reverse', dir: 'up', done };
+    if (C < O && cl <= 1 - OPEN_HOLD && tH < tL) return { type: up <= OPEN_TEST ? 'test-drive' : 'rejection-reverse', dir: 'down', done };
+    return { type: 'auction', dir: null, done };
+  }
+
+  // One-time framing, from the half hours in order (periods()): 'up' while every half hour's low has held the low of the
+  // one before, 'down' while every high has held, counted back from the last half hour; n = how many times in a row (two or
+  // more, else nothing), from = the letter of the half hour the run starts at. Half hours inside each other hold both ways
+  // and say nothing. Only finished half hours are counted (done): the one still forming would hold both ways on its first
+  // print (at a half-hour boundary that changed the read in a quarter of 1,800 real cases); it can only end a run, by a
+  // low under or a high over the half hour before it.
+  function otf(per) {
+    const none = { dir: null, n: 0, from: null }, all = per || [], f = all.filter(q => q.done !== false), n = f.length;
+    if (n < 3) return none;
+    let up = 0, dn = 0;
+    for (let k = n - 1; k > 0 && f[k].l >= f[k - 1].l; k--) up++;
+    for (let k = n - 1; k > 0 && f[k].h <= f[k - 1].h; k--) dn++;
+    const live = all[all.length - 1];
+    if (live.done === false) { if (live.l < f[n - 1].l) up = 0; if (live.h > f[n - 1].h) dn = 0; }
+    if (up >= 2 && up > dn) return { dir: 'up', n: up, from: f[n - 1 - up].s };
+    if (dn >= 2 && dn > up) return { dir: 'down', n: dn, from: f[n - 1 - dn].s };
+    return none;
+  }
+
+  // The shape of a profile, by fixed rules (null until four half hours are finished): 'thin' = no price was traded in more than about a
+  // third of the half hours (one-directional); 'double' = two distributions joined by single prints (lo..hi = the join, pocs
+  // = the busiest price of the lower and of the upper part), each part with a fifth of the letters or more; 'P' = two thirds
+  // of the letters in the upper half and the point of control up there (wide at the top, a thin stem below); 'b' = the
+  // mirror; else 'D' (balanced).
+  function shape(P) {
+    if (!P || !P.rows.length || !(P.fin >= 4)) return null;
+    const rows = P.rows, N = rows.length, R = paise(P.row), top = Math.max(...rows.map(r => r.n));
+    if (top <= Math.max(2, Math.round(P.held * 0.34))) return { type: 'thin' };
+    const part = (a, z) => { let sum = 0, best = null; const mid = (a + z) / 2;
+      for (let k = a; k <= z; k++) { const r = rows[k]; sum += r.n; if (!best || r.n > best.r.n || (r.n === best.r.n && Math.abs(k - mid) < Math.abs(best.k - mid))) best = { r, k }; }
+      return { sum, max: best.r.n, poc: (best.r.i * R + R / 2) / 100 }; };
+    let dbl = null;
+    for (let k = 1; k < N - 1; k++) {
+      if (rows[k].n !== 1) continue;
+      let e = k; while (e + 1 < N && rows[e + 1].n === 1) e++;
+      if (e < N - 1 && e - k + 1 >= 2) { const lo = part(0, k - 1), hi = part(e + 1, N - 1), small = Math.min(lo.sum, hi.sum);
+        if (small >= P.total * 0.2 && Math.min(lo.max, hi.max) >= Math.max(3, top * 0.4) && (!dbl || small > dbl.small)) dbl = { small, out: { type: 'double', lo: rows[k].p, hi: (rows[e].i + 1) * R / 100, pocs: [lo.poc, hi.poc] } }; }
+      k = e;
+    }
+    if (dbl) return dbl.out;
+    let up = 0;
+    rows.forEach((r, k) => { const c = k + 0.5; up += c > N / 2 ? r.n : c === N / 2 ? r.n / 2 : 0; });
+    const share = up / P.total, pos = (P.pocRow.i - rows[0].i + 0.5) / N;
+    return { type: share >= 0.65 && pos >= 0.55 ? 'P' : share <= 0.35 && pos <= 0.45 ? 'b' : 'D' };
+  }
+
+  // Balance: how many sessions in a row, counted back from yesterday, kept their value area over yesterday's (an overlap of
+  // half of the smaller of the two or more). list = sessions oldest first, each {val, vah} or null, the last one today's (not
+  // counted). n = those sessions with yesterday (two or more, else null), lo..hi = the value areas they cover together.
+  function balance(list) {
+    const n = (list || []).length, Y = n >= 3 ? list[n - 2] : null;
+    if (!Y || Y.val == null) return null;
+    let lo = Y.val, hi = Y.vah, c = 1;
+    for (let k = n - 3; k >= 0; k--) {
+      const s = list[k];
+      if (!s || s.val == null) break;
+      const ov = Math.min(s.vah, Y.vah) - Math.max(s.val, Y.val), small = Math.min(s.vah - s.val, Y.vah - Y.val);
+      if (!(small > 0) || ov < small * 0.5) break;
+      lo = Math.min(lo, s.val); hi = Math.max(hi, s.vah); c++;
+    }
+    return c >= 2 ? { n: c, lo, hi } : null;
+  }
+
+  // The heavy and the thin prices of a volume profile (volume()): hvn = its peaks (rows smoothed with their neighbours; a
+  // peak holds 35 % of the heaviest row or more), lvn = the lowest row between two peaks next to each other. Two peaks whose
+  // dip stays over 60 % of the lower one are one node. At most `max` (4) peaks, the heaviest. p = the middle of the row, i =
+  // the row's index (the middle of a one-paisa row is half a paisa: look the row up by i, not by p).
+  function nodes(V, opts) {
+    const rows = (V && V.rows) || [], n = rows.length, out = { hvn: [], lvn: [] }, max = (opts && opts.max) || 4;
+    if (!n) return out;
+    const s = rows.map((r, k) => ((k ? rows[k - 1].v : r.v) + 2 * r.v + (k < n - 1 ? rows[k + 1].v : r.v)) / 4), top = Math.max(...s);
+    if (!(top > 0)) return out;
+    const R = paise(V.row), mid = k => (rows[k].i * R + R / 2) / 100;
+    const dip = (a, z) => { let m = a + 1; for (let k = a + 1; k < z; k++) if (s[k] < s[m]) m = k; return m; };
+    let peaks = [];
+    for (let k = 0; k < n; k++) if (s[k] >= top * 0.35 && (k === 0 || s[k] > s[k - 1]) && (k === n - 1 || s[k] >= s[k + 1])) peaks.push(k);
+    for (let again = true; again;) {
+      again = false;
+      for (let q = 0; q + 1 < peaks.length; q++) {
+        const a = peaks[q], z = peaks[q + 1];
+        if (z - a < 2 || s[dip(a, z)] > 0.6 * Math.min(s[a], s[z])) { peaks.splice(s[a] >= s[z] ? q + 1 : q, 1); again = true; break; }
+      }
+    }
+    while (peaks.length > max) { let w = 0; peaks.forEach((k, q) => { if (s[k] < s[peaks[w]]) w = q; }); peaks.splice(w, 1); }
+    out.hvn = peaks.map(k => ({ p: mid(k), i: rows[k].i, v: rows[k].v }));
+    for (let q = 0; q + 1 < peaks.length; q++) { const k = dip(peaks[q], peaks[q + 1]); out.lvn.push({ p: mid(k), i: rows[k].i, v: rows[k].v }); }
+    return out;
+  }
+
+  // What a half hour was, from its price change dp and its change of open interest doi (oi = the open interest itself):
+  // price up with more open interest = 'long-buildup', up with less = 'short-covering', down with more = 'short-buildup',
+  // down with less = 'long-unwinding' (the words of the site's cards); null when the open interest moved by under `min` of
+  // itself (0.1 % for a half hour: half of the real half hours move by less) or the price not at all.
+  function buildup(dp, doi, oi, min) {
+    if (doi == null || !(oi > 0) || !dp || Math.abs(doi) < oi * (min || 0.001)) return null;
+    return dp > 0 ? (doi > 0 ? 'long-buildup' : 'short-covering') : (doi > 0 ? 'short-buildup' : 'long-unwinding');
+  }
+
+  // The session's volume-weighted average price over its bars, as the charts draw it (typical price x volume); null without volume.
+  function vwap(mins) {
+    let pv = 0, vv = 0;
+    collect(mins).forEach(({ b }) => { const v = b.v > 0 ? b.v : 0; pv += (b.h + b.l + (b.c != null ? b.c : b.h)) / 3 * v; vv += v; });
+    return vv ? pv / vv : null;
+  }
+
   // The session a stock's row height is taken from: the first stored session of the shown day's calendar month, never one after
   // the day (a replay looks at nothing later). A row from each day's own first price changed from one day to the next for a
   // stock near a step of the ladder (TRENT around 3,194: ₹2 on 24 Dec 2026, ₹2.5 on the 23rd and the 28th), and yesterday's
@@ -239,5 +381,5 @@
     return best;
   }
 
-  root.ScanTPO = { profile, volume, ends, periods, singles, stats, dayType, typeLabel, migration, openWhere, untouched, rowSize, anchorDay, periodOf, letter, where, PERIOD, VA };
+  root.ScanTPO = { profile, volume, ends, periods, singles, stats, dayType, typeLabel, migration, openWhere, untouched, openType, otf, shape, balance, nodes, buildup, vwap, rowSize, anchorDay, periodOf, letter, where, PERIOD, VA };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

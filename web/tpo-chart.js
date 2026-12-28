@@ -11,6 +11,9 @@
   const MIG = { higher: 'higher, no overlap', 'overlap-higher': 'overlapping, higher', lower: 'lower, no overlap', 'overlap-lower': 'overlapping, lower', inside: "inside yesterday's", outside: "wider than yesterday's on both sides", unchanged: 'unchanged' };
   const SHORT = { normal: 'normal', variation: 'variation', trend: 'trend', neutral: 'neutral', 'neutral-extreme': 'neutral' };
   const TINY = { normal: 'N', variation: 'NV', trend: 'T', neutral: 'Nt', 'neutral-extreme': 'Nt' };      // a session too narrow for the word
+  const OT = { drive: 'drive', 'test-drive': 'test, then drive', 'rejection-reverse': 'rejected, reversed', auction: 'auction, two-sided' };
+  const SHAPE = { D: 'D · balanced', P: 'P · wide at the top, thin below', b: 'b · wide at the bottom, thin above', thin: 'thin · one way, little overlap' };
+  const BU = { 'long-buildup': 'long build-up', 'short-covering': 'short covering', 'short-buildup': 'short build-up', 'long-unwinding': 'long unwinding' };
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const dayParts = d => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(d || '')); if (!m) return null; return { dow: DOW[new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()], dd: +m[3], mon: MON[+m[2] - 1] }; };
   const shortDay = d => { const p = dayParts(d); return p ? `${p.dd} ${p.mon}` : String(d); };
@@ -29,6 +32,18 @@
   // prints, the running delta of its half hours cvd, and its total volume and delta. naked = the points of control of
   // earlier sessions that no later session has traded at. The last session also carries dev: its point of control and value
   // area as they stood at the end of each of its half hours (the last entry is the session's own).
+  // Also on each session: ot = how it opened (ScanTPO.openType), otf = who is in control (one-time framing), shape (on the
+  // stock's own row, so the row buttons do not change it), vwap, and oi = {d, pct, label}, its change of open interest from
+  // its first bar with what that was against the price (null when none is stored). On the model: balance (the sessions
+  // before the last whose value overlaps) and left = what earlier sessions left open, in session order: a poor high or low
+  // no later session has traded through ({kind: 'poor-high' | 'poor-low', k, day, p}) and the rows of their single prints
+  // no later session has traded in ({kind: 'single', k, day, lo, hi, p: the middle}).
+  const oiOf = (per, P) => {
+    const a = per.find(q => q.oi != null), z = per.slice().reverse().find(q => q.oi != null);
+    if (!a || a.doi == null) return null;
+    const first = a.oi - a.doi, d = z.oi - first;
+    return first > 0 ? { d, pct: Math.round(d / first * 10000) / 100, label: TP.buildup(P.last - P.open, d, first, 0.0025) } : null;
+  };
   function build(list, opts) {
     // opts.base = the stock's row for the month (the page works it out, see ScanTPO.anchorDay); without it the last session's own
     const mul = (opts && opts.mul) || 1, sessions = [], have = (list || []).filter(s => s.mins && s.mins.length), P0 = have.length ? TP.profile(have[have.length - 1].mins, opts && opts.base ? { row: opts.base } : undefined) : null;
@@ -38,12 +53,30 @@
       if (!P) return;
       const V = TP.volume(s.mins, o), per = TP.periods(s.mins, o), st = TP.stats(P, per);
       let acc = 0;
-      sessions.push({ day: s.day, mins: s.mins, row, base, P, V, per, st, E: TP.ends(P), type: TP.dayType(P, st, base), sing: TP.singles(P), cvd: per.map(q => q.d == null ? null : (acc += q.d)), delta: V ? V.delta : null, vol: V ? V.total : 0 });
+      sessions.push({ day: s.day, mins: s.mins, row, base, P, V, per, st, E: TP.ends(P), type: TP.dayType(P, st, base), sing: TP.singles(P), cvd: per.map(q => q.d == null ? null : (acc += q.d)), delta: V ? V.delta : null, vol: V ? V.total : 0,
+        ot: TP.openType(s.mins), otf: TP.otf(per), shape: TP.shape(mul === 1 ? P : TP.profile(s.mins, { row: base })), vwap: TP.vwap(s.mins), oi: oiOf(per, P) });
+    });
+    const left = [], Rr = Math.round(row * 100);
+    sessions.forEach((s, k) => {
+      const later = sessions.slice(k + 1);
+      if (!later.length) return;
+      if (s.E.high.poor && later.every(t => t.P.hi <= s.E.high.px)) left.push({ kind: 'poor-high', k, day: s.day, p: s.E.high.px });
+      if (s.E.low.poor && later.every(t => t.P.lo >= s.E.low.px)) left.push({ kind: 'poor-low', k, day: s.day, p: s.E.low.px });
+      if (!s.sing.length) return;
+      const seen = new Set();
+      later.forEach(t => t.P.rows.forEach(r => { if (r.n) seen.add(r.i); }));
+      s.sing.forEach(g => {
+        const a = Math.round(Math.round(g.lo * 100) / Rr), z = Math.round(Math.round(g.hi * 100) / Rr) - 1;
+        for (let i = a, run = null; i <= z + 1; i++) {
+          if (i <= z && !seen.has(i)) { if (run == null) run = i; continue; }
+          if (run != null) { const lo = run * Rr / 100, hi = i * Rr / 100; left.push({ kind: 'single', k, day: s.day, lo, hi, p: (lo + hi) / 2 }); run = null; }
+        }
+      });
     });
     const T = sessions[sessions.length - 1];
     if (T) T.dev = T.per.map((q, i) => { if (i === T.per.length - 1) return { j: q.j, poc: T.P.poc, val: T.P.val, vah: T.P.vah }; const D = TP.profile(T.mins.filter(b => mOf(b) < (q.j + 1) * TP.PERIOD), { row: T.row }); return { j: q.j, poc: D.poc, val: D.val, vah: D.vah }; });
     const naked = TP.untouched(sessions.map(s => ({ poc: s.P.poc, lo: s.P.lo, hi: s.P.hi, a: s.P.pocRow.p, b: s.P.pocRow.p + row }))).filter(u => u.by == null).map(u => ({ k: u.k, day: sessions[u.k].day, poc: u.poc }));
-    return { sessions, naked, mul };
+    return { sessions, naked, left, balance: TP.balance(sessions.map(s => ({ val: s.P.val, vah: s.P.vah }))), mul };
   }
 
   // The last n sessions together: the volume at each price of all their bars, on the rows of the last session, with its
@@ -53,7 +86,7 @@
     if (!T) return null;
     if (model._comp && model._comp.n === S.length) return model._comp;
     const V = TP.volume([].concat(...S.map(s => s.mins)), { row: T.row });
-    return (model._comp = V ? Object.assign(V, { n: S.length }) : null);
+    return (model._comp = V ? Object.assign(V, { n: S.length, nodes: TP.nodes(V) }) : null);      // nodes = its heavy and thin prices
   }
 
   // The price window for the last n sessions on a plot Hp pixels high: all of them (three rows of room either side, where
@@ -88,8 +121,10 @@
     // the price scale: 62 px (80 on a wide canvas), more when the highest price printed with two decimals needs it
     const digits = String(Math.floor(Math.max(1, ...model.sessions.slice(first).map(s => s.P.hi)))).length, chars = digits + (digits > 3 ? 1 + Math.floor((digits - 4) / 2) : 0) + 3;
     const pL = 8, axW = Math.max(W > 700 ? 80 : 62, Math.ceil(chars * (W > 700 ? 7.2 : 6.6)) + 8), pT = 32, gap = 6, Hd = view.delta ? 50 : 0, Ht = 13, Hs = 5 * 13 + 6;
-    const Hp = Math.max(60, H - pT - gap - Hd - Ht - 4 - Hs - 2), plotW = W - pL - axW, yd0 = pT + Hp + gap;
-    const out = { W, H, pL, pT, axW, plotW, Hp, Hd, yd0, yt: yd0 + Hd + 11, ys0: yd0 + Hd + Ht + 4, Hs, n, first, slots: [], lo: 0, hi: 1, auto: true, all: false };
+    // the open interest of the half hours: a strip of its own under the delta, only when a shown session has any stored
+    const Ho = view.oi && model.sessions.slice(first).some(s => s.per.some(q => q.doi != null)) ? 34 : 0, go = Ho ? 4 : 0;
+    const Hp = Math.max(60, H - pT - gap - Hd - go - Ho - Ht - 4 - Hs - 2), plotW = W - pL - axW, yd0 = pT + Hp + gap, yo0 = yd0 + Hd + go;
+    const out = { W, H, pL, pT, axW, plotW, Hp, Hd, Ho, yd0, yo0, yt: yo0 + Ho + 11, ys0: yo0 + Ho + Ht + 4, Hs, n, first, slots: [], lo: 0, hi: 1, auto: true, all: false };
     if (!n) return out;
     const own = view.lo != null && view.hi != null && view.hi > view.lo, win = own ? { lo: view.lo, hi: view.hi } : fit(model, n, Hp, view.all);
     out.lo = win.lo; out.hi = win.hi; out.auto = !own; out.all = !!win.all;
@@ -121,7 +156,7 @@
   }
 
   // What is under a point: the session k, the part ('split', 'letters', 'vol', 'delta' on the plot, 'pane' on the delta of the
-  // half hours), the half hour j where there is one, the price on the plot. null outside the sessions.
+  // half hours, 'oi' on their open interest), the half hour j where there is one, the price on the plot. null outside the sessions.
   function hit(L, x, y) {
     if (!L || !L.slots.length) return null;
     if (L.comp && x >= L.comp.x0 - 2 && x < L.comp.x0 + L.comp.w + 2) return y >= L.pT && y <= L.pT + L.Hp ? { k: null, part: 'comp', j: null, price: L.hi - (y - L.pT) / L.Hp * (L.hi - L.lo) } : null;
@@ -133,6 +168,7 @@
       return { k: s.k, part: s.del && x >= s.del.x0 - 2 ? 'delta' : s.vol && x >= s.vol.x0 - 2 ? 'vol' : 'letters', j: null, price };
     }
     if (L.Hd && y >= L.yd0 && y <= L.yd0 + L.Hd) { const j = Math.floor((x - s.strip.x0) / s.strip.col); return j >= 0 && j < COLS ? { k: s.k, part: 'pane', j, price: null } : null; }
+    if (L.Ho && y >= L.yo0 && y <= L.yo0 + L.Ho) { const j = Math.floor((x - s.strip.x0) / s.strip.col); return j >= 0 && j < COLS ? { k: s.k, part: 'oi', j, price: null } : null; }
     return null;
   }
 
@@ -150,7 +186,9 @@
     const head = shortDay(s.day);
     if (h.j != null) {
       const q = s.per.find(p => p.j === h.j);
-      return !q ? head : `${head} · ${q.s} ${hhmm(q.j * TP.PERIOD)}–${hhmm(Math.min(SESSION, (q.j + 1) * TP.PERIOD))} · H ${fmt(q.h)}  L ${fmt(q.l)} · vol ${K(q.v)}${q.d == null ? '' : ' · Δ ' + signed(q.d, K)}`;
+      if (!q) return head;
+      const bu = BU[TP.buildup(q.c - q.o, q.doi, q.oi)], oi = q.doi == null ? '' : ` · OI ${signed(q.doi, K)}${bu ? ` (${bu})` : ''}`;
+      return `${head} · ${q.s} ${hhmm(q.j * TP.PERIOD)}–${hhmm(Math.min(SESSION, (q.j + 1) * TP.PERIOD))} · H ${fmt(q.h)}  L ${fmt(q.l)} · vol ${K(q.v)}${q.d == null ? '' : ' · Δ ' + signed(q.d, K)}${oi}`;
     }
     if (h.price == null) return head;
     const R = Math.round(s.row * 100), i = Math.floor(Math.round(h.price * 100) / R), r = s.P.rows.find(x => x.i === i), v = s.V && s.V.rows.find(x => x.i === i);
@@ -162,27 +200,72 @@
   // first hour (against the average of the sessions before when three or more are loaded), how far it went beyond it and in
   // which half hours, its value area against yesterday's, the letters above and below the point of control, the rotation
   // factor, its single prints, and the earlier points of control still untouched (the arrow says which side of the last
-  // price they are on).
+  // price they are on). Also: how it opened (so far, until 09:45), who is in control (from three finished half hours), the shape
+  // (from two hours in), balance (when the sessions before overlap), the VWAP and the day's change of open interest.
+  // g says what a line is: 'story' (what kind of day it is) or 'numbers'; t, where a line has one, is a note for its tooltip.
   function read(model, fmt) {
     const S = model.sessions, T = S[S.length - 1], Yd = S[S.length - 2], out = [];
     if (!T) return out;
     const st = T.st, P = T.P, done = !!(P.ib && P.ib.done);
-    out.push({ k: 'day type so far', v: TP.typeLabel(T.type) || (P.ib ? 'first hour not over' : 'first hour not stored') });
-    if (Yd) out.push({ k: 'open', v: OPEN[TP.openWhere(P.open, Yd.P)] });
+    out.push({ g: 'story', k: 'day type so far', v: TP.typeLabel(T.type) || (P.ib ? 'first hour not over' : 'first hour not stored') });
+    if (T.ot) out.push({ g: 'story', k: 'opening', v: OT[T.ot.type] + (T.ot.dir ? ' ' + T.ot.dir : '') + (T.ot.done ? '' : ' · so far') });
+    if (Yd) out.push({ g: 'story', k: 'open', v: OPEN[TP.openWhere(P.open, Yd.P)] });
     if (st.ib != null) {
       const ibs = S.slice(0, -1).filter(s => s.P.ib && s.P.ib.done).map(s => s.st.ib), avg = ibs.reduce((t, x) => t + x, 0) / (ibs.length || 1);
       const late = P.from >= 5;      // the stored bars begin part of the way into the first hour: its range is of those bars only
-      out.push({ k: 'first hour', v: fmt(st.ib) + (!done ? ' so far' : '') + (late ? ` · bars from ${hhmm(P.from)}` : done && ibs.length >= 3 && avg > 0 ? ` · ${(st.ib / avg).toFixed(1)}× its ${ibs.length}-session average` : '') });
+      out.push({ g: 'numbers', k: 'first hour', v: fmt(st.ib) + (!done ? ' so far' : '') + (late ? ` · bars from ${hhmm(P.from)}` : done && ibs.length >= 3 && avg > 0 ? ` · ${(st.ib / avg).toFixed(1)}× its ${ibs.length}-session average` : '') });
     }
     if (st.extUp != null) {
       const part = (e, by, ar) => !(e > 0) ? '' : e >= T.base ? `${ar} ${fmt(e)} (${!(st.ib > 0) ? '—' : e / st.ib < 0.05 ? '<0.1' : (e / st.ib).toFixed(1)}×)${by ? ' by ' + by : ''}` : `${ar} ${fmt(e)}, under one row`;      // under one usual row it does not count for the kind of day
-      out.push({ k: 'beyond it', v: [part(st.extUp, st.upBy, '↑'), part(st.extDn, st.dnBy, '↓')].filter(Boolean).join(' · ') || 'not so far' });
+      out.push({ g: 'numbers', k: 'beyond it', v: [part(st.extUp, st.upBy, '↑'), part(st.extDn, st.dnBy, '↓')].filter(Boolean).join(' · ') || 'not so far' });
     }
-    if (Yd) out.push({ k: 'value vs yesterday', v: MIG[TP.migration(P, Yd.P)] });
-    out.push({ k: 'letters above / below POC', v: `${st.above} / ${st.below}` });
-    out.push({ k: 'rotation factor', v: (st.rf > 0 ? '+' : st.rf < 0 ? '−' : '') + Math.abs(st.rf) });
-    out.push({ k: 'single prints', v: T.sing.length ? T.sing.map(g => `${fmt(g.lo)}–${fmt(g.hi)} (${g.s})`).join(', ') : 'none' });
-    if (S.length > 1) out.push({ k: 'untouched POCs', v: model.naked.length ? model.naked.map(u => `${shortDay(u.day)} ${fmt(u.poc)} ${u.poc > P.last ? '↑' : '↓'}`).join(' · ') : `none in the ${S.length - 1} before` });
+    if (T.per.filter(q => q.done !== false).length >= 3) { const f = T.otf;
+      out.push({ g: 'story', k: 'in control', v: f.dir === 'up' ? `buyers · no lower low for ${f.n} half hours, since ${f.from}` : f.dir === 'down' ? `sellers · no higher high for ${f.n} half hours, since ${f.from}` : 'neither side · the half hours overlap' }); }
+    if (T.shape) out.push({ g: 'story', k: 'shape', v: T.shape.type === 'double' ? `two distributions · split ${fmt(T.shape.lo)}–${fmt(T.shape.hi)}` : SHAPE[T.shape.type] });
+    if (Yd) out.push({ g: 'story', k: 'value vs yesterday', v: MIG[TP.migration(P, Yd.P)] });
+    if (model.balance) { const b = model.balance; out.push({ g: 'story', k: 'balance', v: `${b.n} sessions overlap: ${fmt(b.lo)}–${fmt(b.hi)}, price ${TP.where(P.last, b.lo, b.hi)} it` }); }
+    out.push({ g: 'numbers', k: 'letters above / below POC', v: `${st.above} / ${st.below}` });
+    out.push({ g: 'numbers', k: 'rotation factor', v: (st.rf > 0 ? '+' : st.rf < 0 ? '−' : '') + Math.abs(st.rf) });
+    if (T.vwap != null) { const d = Math.round(P.last * 100) - Math.round(T.vwap * 100); out.push({ g: 'numbers', k: 'VWAP', v: `${fmt(T.vwap)} · price ${d > 0 ? 'above' : d < 0 ? 'below' : 'at'} it` }); }
+    if (T.oi) out.push({ g: 'numbers', k: 'OI on the day', v: `${T.oi.d > 0 ? '+' : T.oi.d < 0 ? '−' : ''}${Math.abs(T.oi.pct).toFixed(2)} %${T.oi.label ? ' · ' + BU[T.oi.label] : ''}`,
+      t: 'The change of open interest since the session\'s first bar, named by the day\'s price change (open to last). The OI card above names the last 30 minutes, so the two words can differ. In expiry week positions roll to the next month and open interest falls.' });
+    out.push({ g: 'numbers', k: 'single prints', v: T.sing.length ? T.sing.map(g => `${fmt(g.lo)}–${fmt(g.hi)} (${g.s})`).join(', ') : 'none' });
+    if (S.length > 1) out.push({ g: 'numbers', k: 'untouched POCs', v: model.naked.length ? model.naked.map(u => `${shortDay(u.day)} ${fmt(u.poc)} ${u.poc > P.last ? '↑' : '↓'}`).join(' · ') : `none in the ${S.length - 1} before` });
+    return out;
+  }
+
+  // The first hour's range 1.5 and 2 times over, above its high and below its low, where the session has not been yet:
+  // [{m: '1.5' | '2', p, up: 1 | -1}], upward first. Prices are compared in paise (800.6 + 2.2 is 802.8000000000001, and a
+  // high of 802.80 has reached it). Nothing before the first hour is over or when it has no range.
+  function ibMarks(P) {
+    const ib = P && P.ib && P.ib.done ? P.ib.h - P.ib.l : 0, c = x => Math.round(x * 100);
+    if (!(ib > 0)) return [];
+    return [[P.ib.h + ib / 2, '1.5', 1], [P.ib.h + ib, '2', 1], [P.ib.l - ib / 2, '1.5', -1], [P.ib.l - ib, '2', -1]]
+      .filter(([p, , up]) => up > 0 ? c(p) > c(P.hi) : c(p) < c(P.lo)).map(([p, m, up]) => ({ m, p: c(p) / 100, up }));
+  }
+
+  // The profile's reference prices on either side of the last price, the nearest first, at most `max` (5) a side (more =
+  // how many lie further away): earlier points of control nothing has traded at since, poor highs and lows nothing has
+  // traded through, single prints not traded since (their nearer edge), the first hour's range 1.5 and 2 times over where
+  // the day has not been yet, the two ends of a balance, and the heavy and thin prices of the last n sessions' volume
+  // together. Each {p, t: a short name, tip: the same in a sentence, pct: the distance in % of the last price}.
+  // `at` = the price to measure from when the caller has a newer one than the model's last stored minute (the live price).
+  function refs(model, n, max, at) {
+    const S = model.sessions, T = S[S.length - 1], out = { last: null, above: [], below: [], more: { above: 0, below: 0 } }, cap = max || 5;
+    if (!T) return out;
+    const px = out.last = at != null && isFinite(at) ? at : T.P.last, all = [], add = (p, t, tip) => { if (p != null && isFinite(p)) all.push({ p: Math.round(p * 100) / 100, t, tip }); };
+    model.naked.forEach(u => add(u.poc, 'nPOC ' + shortDay(u.day), `point of control of ${shortDay(u.day)}, not traded at since`));
+    model.left.forEach(u => { const d = shortDay(u.day);
+      if (u.kind === 'single') { if (px < u.lo || px > u.hi) add(px < u.lo ? u.lo : u.hi, 'singles ' + d, `single prints of ${d}, not traded since`); }
+      else add(u.p, (u.kind === 'poor-high' ? 'poor H ' : 'poor L ') + d, `poor ${u.kind === 'poor-high' ? 'high' : 'low'} of ${d}, not traded through since`); });
+    ibMarks(T.P).forEach(x => add(x.p, 'IB ×' + x.m, `the first hour's range ${x.m} times over, ${x.up > 0 ? 'upward' : 'downward'}: not reached today`));
+    if (model.balance) { const b = model.balance, w = `the value areas of the ${b.n} sessions before today, which overlap`; add(b.hi, 'balance high', 'top of ' + w); add(b.lo, 'balance low', 'bottom of ' + w); }
+    const X = composite(model, n);
+    if (X && X.nodes) { X.nodes.hvn.forEach(q => add(q.p, 'heavy vol', `a price with the most volume around it in the last ${X.n} sessions together`));
+      X.nodes.lvn.forEach(q => add(q.p, 'thin vol', `the thinnest price between two heavy ones in the last ${X.n} sessions together`)); }
+    const pct = p => Math.round(Math.abs(p - px) / px * 10000) / 100, side = (f, cmp) => all.filter(f).sort(cmp).map(x => Object.assign(x, { pct: pct(x.p) }));
+    const up = side(x => x.p > px, (a, b) => a.p - b.p), dn = side(x => x.p < px, (a, b) => b.p - a.p);
+    out.above = up.slice(0, cap); out.below = dn.slice(0, cap); out.more = { above: up.length - out.above.length, below: dn.length - out.below.length };
     return out;
   }
 
@@ -237,6 +320,17 @@
       tags.push({ t: lab('nPOC', u.poc), y: Y(u.poc), col: th.tpo, prio: .4 });
       font(9); ctx.fillStyle = th.tpo; ctx.globalAlpha = .9; const t = shortDay(u.day); ctx.fillText(t, xAx - ctx.measureText(t).width - 4, Y(u.poc) - 3); ctx.globalAlpha = 1; font(big ? 12 : 11);
     });
+    // what earlier sessions left open, out to the price scale: a poor high or low nothing has traded through (amber dashes,
+    // named at the right), the rows of single prints nothing has traded in since (a faint amber band)
+    if (o.naked !== false) (model.left || []).forEach(u => {
+      const sl = L.slots.find(q => q.k === u.k), x0 = sl ? sl.let.x0 + sl.let.w : pL;
+      if (u.kind === 'single') { band(u.hi, u.lo, x0, xAx - x0, th.amber, .09); return; }
+      if (!hl(u.p, x0, xAx, th.amber, [5, 4], .55)) return;
+      const t = (u.kind === 'poor-high' ? 'poor high ' : 'poor low ') + shortDay(u.day);
+      font(9); ctx.fillStyle = th.amber; ctx.globalAlpha = .9; ctx.fillText(t, xAx - ctx.measureText(t).width - 4, Y(u.p) + (u.kind === 'poor-high' ? -3 : 10)); ctx.globalAlpha = 1; font(big ? 12 : 11);
+    });
+    // the last session's VWAP, as the candle chart draws it
+    if (o.marks !== false && T.vwap != null && hl(T.vwap, tSlot.x0 + 1, xAx, th.vwap || th.fg, [], .7)) tags.push({ t: lab('VWAP', T.vwap), y: Y(T.vwap), col: th.vwap || th.fg, prio: .45 });
     const px = T.P.last;
     hl(px, tSlot.x0 + 1, xAx, th.fg, [1, 3], .6);
 
@@ -244,7 +338,7 @@
       const s = model.sessions[sl.k], P = s.P, V = s.V, R = Math.round(s.row * 100), mine = h && h.k === sl.k, hp = mine && h.j != null ? h.j : null, hr = mine && h.price != null ? Math.floor(Math.round(h.price * 100) / R) : null;
       const yT = i => Y((i + 1) * R / 100), yB = i => Y(i * R / 100), g = sl.rh >= 3 ? 1 : 0, lx = sl.let.x0, lw = sl.let.w, ww = sl.x1 - sl.x0;
       // the line between two sessions, the date, the kind of day
-      if (sl.x0 > pL + 1) { ctx.strokeStyle = th.line; ctx.beginPath(); ctx.moveTo(Math.round(sl.x0) + .5, 4); ctx.lineTo(Math.round(sl.x0) + .5, L.yd0 + L.Hd); ctx.stroke(); }
+      if (sl.x0 > pL + 1) { ctx.strokeStyle = th.line; ctx.beginPath(); ctx.moveTo(Math.round(sl.x0) + .5, 4); ctx.lineTo(Math.round(sl.x0) + .5, L.yo0 + L.Ho); ctx.stroke(); }
       font(12, sl.last); ctx.fillStyle = sl.last ? th.fg : th.muted;
       const dl = longDay(s.day), nt = sl.last && o.note ? ' · ' + o.note : '';
       ctx.fillText(fitT([dl + nt, dl, shortDay(s.day), String(+s.day.slice(8, 10))], ww - 8), sl.x0 + 6, 13);
@@ -303,6 +397,11 @@
       const ibx = Math.round(lx - 4) + .5;
       if (P.ib) { ctx.strokeStyle = th.fg; ctx.globalAlpha = .65; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(ibx, Math.max(pT, Y(P.ib.h))); ctx.lineTo(ibx, Math.min(yEnd, Y(P.ib.l)));
         if (P.open > lo && P.open < hi) { ctx.moveTo(ibx - 3, Y(P.open)); ctx.lineTo(ibx + 3, Y(P.open)); } ctx.stroke(); ctx.lineWidth = 1; ctx.globalAlpha = 1; }
+      // the first hour's range 1.5 and 2 times over, where the day has not been yet: a tick and its multiple beside the bar
+      if (sl.last && o.marks !== false) { font(8); ctx.fillStyle = th.fg; ctx.strokeStyle = th.fg;
+        ibMarks(P).forEach(x => { if (x.p <= lo || x.p >= hi) return;
+          const y = Math.round(Y(x.p)) + .5; ctx.globalAlpha = .55; ctx.beginPath(); ctx.moveTo(ibx - 3, y); ctx.lineTo(ibx + 10, y); ctx.stroke(); ctx.globalAlpha = .75; ctx.fillText('IB ' + x.m + '×', ibx + 13, y + 3); });
+        ctx.globalAlpha = 1; }
       if (P.last > lo && P.last < hi) { const i = Math.floor(Math.round(P.last * 100) / R), x = lx + rowW(i) + 3, y = Y(P.last); ctx.fillStyle = th.fg; ctx.globalAlpha = .9; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 5, y - 3.5); ctx.lineTo(x + 5, y + 3.5); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1; }
 
       // marks: a poor high or low (an amber cap, named when there is room), a tail of two rows or more (a bar beside it:
@@ -344,8 +443,11 @@
       if (X) { const R = Math.round(X.row * 100), g = Hp * X.row / (hi - lo) >= 3 ? 1 : 0;
         ctx.save(); ctx.beginPath(); ctx.rect(cx - 2, pT, L.comp.w + 4, Hp); ctx.clip();
         if (hc) { const i = Math.floor(Math.round(h.price * 100) / R); band((i + 1) * R / 100, i * R / 100, cx - 2, L.comp.w + 4, th.fg, .1); }
-        X.rows.forEach(r => { if (!r.v) return; const yb = Y(r.i * R / 100), yt = Y((r.i + 1) * R / 100); if (yb < pT || yt > yEnd) return; ctx.fillStyle = r === X.pocRow ? th.vp : th.fg; ctx.globalAlpha = r === X.pocRow ? 1 : r.va ? .42 : .2; ctx.fillRect(cx, yt + g / 2, Math.max(1, r.v / X.pocRow.v * L.comp.w), Math.max(1, yb - yt - g)); });
-        ctx.globalAlpha = 1; ctx.restore();
+        const nd = X.nodes || { hvn: [], lvn: [] }, heavy = new Set(nd.hvn.map(q => q.i));
+        X.rows.forEach(r => { if (!r.v) return; const yb = Y(r.i * R / 100), yt = Y((r.i + 1) * R / 100); if (yb < pT || yt > yEnd) return; const hv = heavy.has(r.i); ctx.fillStyle = r === X.pocRow || hv ? th.vp : th.fg; ctx.globalAlpha = r === X.pocRow ? 1 : hv ? .75 : r.va ? .42 : .2; ctx.fillRect(cx, yt + g / 2, Math.max(1, r.v / X.pocRow.v * L.comp.w), Math.max(1, yb - yt - g)); });
+        ctx.globalAlpha = 1;
+        nd.lvn.forEach(q => { if (hl(q.p, cx - 2, cx + L.comp.w + 2, th.amber, [], .95) && L.comp.w >= 44) { font(8); ctx.fillStyle = th.amber; const t = 'thin'; ctx.fillText(t, cx + L.comp.w - ctx.measureText(t).width, Y(q.p) - 2); } });
+        ctx.restore();
         if (X.poc > lo && X.poc < hi) tags.push({ t: 'cPOC', y: Y(X.poc), col: th.vp, prio: .35 }); }
     }
 
@@ -369,6 +471,25 @@
         ctx.stroke(); ctx.lineWidth = 1; ctx.globalAlpha = 1;
       });
       font(10); ctx.fillStyle = th.muted; ctx.fillText('Δ 30 min', xAx + 6, y0 + 14); ctx.fillText('— total', xAx + 6, y0 + 28);
+    }
+    // under that: the change of open interest in every half hour as a share of the open interest (one scale for all sessions),
+    // up = added, down = taken off, in the colour of the half hour's price change: green up is a long build-up, red up a short
+    // build-up, green down short covering, red down long unwinding
+    if (L.Ho) {
+      const y0 = L.yo0, top = y0 + 3, bot = y0 + L.Ho - 3, ym = Math.round((top + bot) / 2) + .5, half = (bot - top) / 2;
+      let omax = 0;
+      L.slots.forEach(sl => model.sessions[sl.k].per.forEach(q => { if (q.doi != null && q.oi) omax = Math.max(omax, Math.abs(q.doi) / q.oi); }));
+      ctx.strokeStyle = th.line; ctx.beginPath(); ctx.moveTo(pL, ym); ctx.lineTo(xAx, ym); ctx.stroke();
+      L.slots.forEach(sl => {
+        const s = model.sessions[sl.k], st = sl.strip, hp = h && h.k === sl.k && h.j != null ? h.j : null;
+        if (!s.oi || !omax) { if (!s.vol) return;
+          font(10); ctx.fillStyle = th.muted; ctx.globalAlpha = .75; ctx.fillText(fitT(['no open interest stored', 'no OI stored', 'no OI'], sl.x1 - sl.x0 - 12), sl.x0 + 6, ym - 4); ctx.globalAlpha = 1; return; }
+        if (hp != null) { ctx.fillStyle = th.fg; ctx.globalAlpha = .07; ctx.fillRect(st.x0 + hp * st.col, y0, st.col, L.Ho); ctx.globalAlpha = 1; }
+        s.per.forEach(q => { if (!q.doi || !q.oi) return; const hg = Math.max(1, Math.abs(q.doi) / q.oi / omax * half), w = Math.max(1, st.col * .7);
+          ctx.fillStyle = q.c > q.o ? th.bull : q.c < q.o ? th.bear : th.muted; ctx.globalAlpha = hp === q.j ? 1 : .8; ctx.fillRect(st.x0 + q.j * st.col + (st.col - w) / 2, q.doi > 0 ? ym - hg : ym, w, hg); });
+        ctx.globalAlpha = 1;
+      });
+      font(10); ctx.fillStyle = th.muted; ctx.fillText(fitT(['OI 30 min', 'OI'], axW - 8), xAx + 6, y0 + 13); ctx.fillText(fitT(['colour = price', 'by price'], axW - 8), xAx + 6, y0 + 26);
     }
     // the times of the half hours under the split session
     if (tSlot.split) { const sp = tSlot.split; font(10); ctx.fillStyle = th.muted; let right = -1e9;
@@ -406,5 +527,5 @@
     ctx.restore();
   }
 
-  root.ScanTPOChart = { build, composite, fit, layout, hit, describe, read, zoom, pan, draw, shortDay, longDay, shortDp, LETTER_MIN };
+  root.ScanTPOChart = { build, composite, fit, layout, hit, describe, read, refs, ibMarks, zoom, pan, draw, shortDay, longDay, shortDp, LETTER_MIN };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

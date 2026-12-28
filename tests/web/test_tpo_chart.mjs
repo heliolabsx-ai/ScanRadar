@@ -290,3 +290,177 @@ test('build: a given base row is used for every session in place of the last ses
   // no base, or 0: as before
   assert.deepEqual(C.build([D1, D2, D3], { base: 0 }).sessions.map(s => s.row), [1, 1, 1]);
 });
+
+// ---- the fuller read: how a session opened, who is in control, the shape, what earlier sessions left open, reference prices, OI ----
+const HH = list => [].concat(...list.map(([l, h], j) => fill(j * 30, j * 30 + 29, l, h)));      // half hours given as [low, high]
+const withOI = (mins, a, b) => mins.map((x, k) => ({ ...x, oi: k ? b : a }));      // the open interest of the first bar, then of every other
+
+test('build: a session carries how it opened, who is in control, its shape, its VWAP and its change of open interest', () => {
+  const s = C.build([{ day: '2026-12-24', mins: withOI(fill(0, 374, 1300, 1310), 100000, 101000) }]).sessions[0];
+  assert.deepEqual(s.ot, { type: 'drive', dir: 'up', done: true });
+  assert.deepEqual(s.otf, { dir: null, n: 0, from: null });
+  assert.deepEqual(s.shape, { type: 'D' });
+  assert.ok(Math.abs(s.vwap - 1306.6667) < 1e-3);
+  assert.deepEqual(s.oi, { d: 1000, pct: 1, label: 'long-buildup' });
+  assert.equal(C.build([D1]).sessions[0].oi, null);      // no open interest stored
+});
+
+test('build: the shape does not change with the height of a row on the screen', () => {
+  const day = { day: '2026-12-24', mins: HH([[1300, 1310], [1306, 1310], [1306, 1310], [1306, 1310], [1306, 1310], [1306, 1310]]) };
+  assert.deepEqual(C.build([day]).sessions[0].shape, { type: 'P' });
+  assert.deepEqual(C.build([day], { mul: 5 }).sessions[0].shape, { type: 'P' });
+});
+
+test('build: what earlier sessions left open: a poor high or low no later session has traded through', () => {
+  assert.deepEqual(C.build([D1, D2, D3]).left, [
+    { kind: 'poor-low', k: 0, day: '2026-12-22', p: 1300 },      // its poor high at 1,310 was passed on the 23rd
+    { kind: 'poor-high', k: 1, day: '2026-12-23', p: 1330 },      // the 24th stopped at 1,329
+    { kind: 'poor-low', k: 1, day: '2026-12-23', p: 1320 },
+  ]);
+  assert.deepEqual(C.build([D3]).left, []);
+});
+
+test('build: single prints of an earlier session stay open in the rows no later session has traded', () => {
+  const S1 = { day: '2026-12-22', mins: HH([[1300, 1304], [1300, 1304], [1300, 1304], [1300, 1312], [1310, 1314], [1310, 1314], [1310, 1314]]) };
+  const left = later => C.build([S1, { day: '2026-12-23', mins: later }]).left.filter(x => x.kind === 'single');
+  assert.deepEqual(left(fill(0, 100, 1307, 1320)), [{ kind: 'single', k: 0, day: '2026-12-22', lo: 1305, hi: 1307, p: 1306 }]);
+  assert.deepEqual(left(fill(0, 100, 1300, 1320)), []);
+  assert.deepEqual(left(fill(0, 100, 1320, 1330)).map(x => [x.lo, x.hi]), [[1305, 1310]]);
+  assert.deepEqual(left(fill(0, 100, 1307, 1307.5)).map(x => [x.lo, x.hi]), [[1305, 1307], [1308, 1310]]);
+});
+
+test('composite: carries the heavy and the thin prices of the sessions together', () => {
+  const X = C.composite(C.build([D1, D2, D3]), 3);
+  assert.deepEqual(X.nodes.hvn.map(x => x.p), [1300.5, 1325.5]);
+  assert.deepEqual(X.nodes.lvn.map(x => x.p), [1312.5]);
+});
+
+test('refs: the profile\'s reference prices above and below the last price, the nearest first, with the distance', () => {
+  const R = C.refs(C.build([D1, D2, D3]), 3);
+  assert.equal(R.last, 1329);
+  assert.deepEqual(R.above.map(x => [x.t, x.p]), [['poor H 23 Dec', 1330], ['IB ×2', 1330]]);      // ×1.5 (1,328) was reached
+  assert.deepEqual(R.below.map(x => [x.t, x.p]), [['heavy vol', 1325.5], ['poor L 23 Dec', 1320], ['IB ×1.5', 1320], ['IB ×2', 1318], ['thin vol', 1312.5]]);
+  assert.equal(R.above[0].pct, 0.08); assert.equal(R.below[1].pct, 0.68);
+  assert.deepEqual(R.more, { above: 0, below: 3 });      // nPOC 22 Dec, heavy vol 1,300.50 and poor L 22 Dec lie further down
+  assert.equal(R.above[0].tip, 'poor high of 23 Dec, not traded through since');
+  assert.deepEqual(C.refs(C.build([]), 3), { last: null, above: [], below: [], more: { above: 0, below: 0 } });
+});
+
+test('refs: the first-hour multiples wait for the first hour, and balance has its two ends', () => {
+  const early = C.refs(C.build([{ day: '2026-12-24', mins: fill(0, 40, 1322, 1326) }]), 1);
+  assert.deepEqual(early.above.concat(early.below).filter(x => /^IB/.test(x.t)), []);
+  const X1 = { day: '2026-12-22', mins: fill(0, 374, 1300, 1310) }, X2 = { day: '2026-12-23', mins: fill(0, 374, 1302, 1312) }, X3 = { day: '2026-12-24', mins: fill(0, 100, 1304, 1306) };
+  const R = C.refs(C.build([X1, X2, X3]), 3), all = R.above.concat(R.below).map(x => [x.t, x.p]);
+  assert.ok(all.some(([t, p]) => t === 'balance high' && p === 1312), JSON.stringify(all));
+  assert.ok(all.some(([t, p]) => t === 'balance low' && p === 1301), JSON.stringify(all));
+});
+
+test('read: how the session opened, who is in control, the shape, the VWAP and the open interest, in words', () => {
+  const up = { day: '2026-12-24', mins: withOI(HH([[1300, 1310], [1304, 1312], [1306, 1314], [1308, 1316], [1310, 1318], [1312, 1320]]), 100000, 101000) };
+  let R = C.read(C.build([D1, up]), x => x.toFixed(2)), of = k => (R.find(r => r.k === k) || {}).v;
+  assert.equal(of('opening'), 'drive up');
+  assert.equal(of('in control'), 'buyers · no lower low for 5 half hours, since A');
+  assert.equal(of('shape'), 'D · balanced');
+  assert.equal(of('VWAP'), '1312.22 · price above it');
+  assert.equal(of('OI on the day'), '+1.00 % · long build-up');
+  assert.equal(of('balance'), undefined);
+  const p = { day: '2026-12-24', mins: HH([[1300, 1310], [1306, 1310], [1306, 1310], [1306, 1310], [1306, 1310], [1306, 1310]]) };
+  R = C.read(C.build([D1, p]), x => x.toFixed(2));
+  assert.equal(of('shape'), 'P · wide at the top, thin below');
+  assert.equal(of('in control'), 'neither side · the half hours overlap');
+  assert.equal(of('OI on the day'), undefined);
+  // twenty minutes in: the opening is named, and can still change; the shape waits for two hours
+  R = C.read(C.build([{ day: '2026-12-24', mins: fill(0, 19, 1322, 1326) }]), x => x.toFixed(2));
+  assert.equal(of('opening'), 'drive up · so far'); assert.equal(of('shape'), undefined); assert.equal(of('in control'), undefined);
+});
+
+test('read: sessions whose value has overlapped are said as balance, with where the price is', () => {
+  const X1 = { day: '2026-12-22', mins: fill(0, 374, 1300, 1310) }, X2 = { day: '2026-12-23', mins: fill(0, 374, 1302, 1312) }, X3 = { day: '2026-12-24', mins: fill(0, 100, 1304, 1314) };
+  const R = C.read(C.build([X1, X2, X3]), x => x.toFixed(2));
+  assert.equal((R.find(r => r.k === 'balance') || {}).v, '2 sessions overlap: 1301.00–1312.00, price above it');
+});
+
+test('layout: an open-interest strip under the delta of the half hours, when asked for and a shown session has open interest', () => {
+  const oiDay = { day: '2026-12-24', mins: withOI(D3.mins, 100000, 101000) }, on = { ...VIEW, oi: 1 };
+  const A = C.layout(C.build([D1, D2, D3]), 900, 640, on), B = C.layout(C.build([D1, D2, oiDay]), 900, 640, on), Z = C.layout(C.build([D1, D2, oiDay]), 900, 640, VIEW);
+  assert.equal(A.Ho, 0); assert.equal(Z.Ho, 0);
+  assert.equal(B.Ho, 34); assert.equal(B.yo0, B.yd0 + B.Hd + 4);
+  assert.equal(B.Hp, Z.Hp - 38); assert.equal(B.yt, Z.yt); assert.equal(B.ys0, Z.ys0);      // its room comes out of the plot: the numbers under it stay where they are
+});
+
+test('hit and describe: a half hour of the open-interest strip, with what the half hour was', () => {
+  const M = C.build([D1, D2, { day: '2026-12-24', mins: withOI(D3.mins, 100000, 101000) }]), L = C.layout(M, 900, 640, { ...VIEW, oi: 1 }), sl = L.slots[2];
+  const h = C.hit(L, sl.strip.x0 + sl.strip.col * 0.5, L.yo0 + 10);
+  assert.deepEqual(h, { k: 2, part: 'oi', j: 0, price: null });
+  assert.match(C.describe(M, L, h, x => x.toFixed(2), String), /OI \+1000 \(long build-up\)$/);
+  assert.doesNotMatch(C.describe(C.build([D1, D2, D3]), L, { k: 2, part: 'pane', j: 0, price: null }, x => x.toFixed(2), String), /OI/);
+});
+
+test('read: every line says whether it is part of the story of the day or one of its numbers', () => {
+  const up = { day: '2026-12-24', mins: withOI(HH([[1300, 1310], [1304, 1312], [1306, 1314], [1308, 1316], [1310, 1318], [1312, 1320]]), 100000, 101000) };
+  const R = C.read(C.build([D1, D2, up]), x => x.toFixed(2)), keys = g => R.filter(r => r.g === g).map(r => r.k);
+  assert.deepEqual(keys('story'), ['day type so far', 'opening', 'open', 'in control', 'shape', 'value vs yesterday']);
+  assert.deepEqual(keys('numbers'), ['first hour', 'beyond it', 'letters above / below POC', 'rotation factor', 'VWAP', 'OI on the day', 'single prints', 'untouched POCs']);
+  assert.equal(R.length, 14);
+});
+
+// ---- after the independent review of the fuller view ----
+test('refs: a first-hour multiple the day has reached to the paisa is not listed as not reached', () => {
+  // first hour 1,302.00 to 1,310.20: its range 1.5 times over is 1,314.30, which the sum makes 1314.3000000000002; the day's high is 1,314.30
+  const day = { day: '2026-12-24', mins: [...fill(0, 59, 1302, 1310.2), ...fill(60, 89, 1306, 1314.3), ...fill(90, 119, 1306, 1310)] };
+  const M = C.build([D1, D2, day]), T = M.sessions[2];
+  assert.equal(T.P.hi, 1314.3);
+  assert.ok(T.P.ib.h + (T.P.ib.h - T.P.ib.l) / 2 > T.P.hi, 'the sum is a hair over the high: the case this test is about');
+  const R = C.refs(M, 3), names = R.above.concat(R.below).map(x => `${x.t} ${x.p}`);
+  assert.ok(!names.includes('IB ×1.5 1314.3'), names.join(' | '));
+  assert.ok(names.includes('IB ×2 1318.4'), names.join(' | '));
+  assert.deepEqual(C.ibMarks(T.P).map(x => [x.m, x.p, x.up]), [['2', 1318.4, 1], ['1.5', 1297.9, -1], ['2', 1293.8, -1]]);
+});
+
+test('ibMarks: nothing before the first hour is over, or when it has no range', () => {
+  assert.deepEqual(C.ibMarks(C.build([D1, D2, { day: '2026-12-24', mins: fill(0, 40, 1302, 1310) }]).sessions[2].P), []);
+  assert.deepEqual(C.ibMarks(C.build([D1, D2, { day: '2026-12-24', mins: fill(0, 80, 1302, 1302) }]).sessions[2].P), []);
+  assert.deepEqual(C.ibMarks(null), []);
+});
+
+test('build: the shape and who is in control wait for finished half hours', () => {
+  const three = HH([[1300, 1310], [1302, 1312], [1304, 1314]]);
+  const at1045 = C.build([D1, D2, { day: '2026-12-24', mins: [...three, ...fill(90, 90, 1308, 1308)] }]).sessions[2];
+  assert.equal(at1045.shape, null);
+  assert.deepEqual(at1045.otf, { dir: 'up', n: 2, from: 'A' });
+  const at1016 = C.build([D1, D2, { day: '2026-12-24', mins: [...three.slice(0, 60), ...fill(60, 61, 1306, 1306)] }]);
+  assert.deepEqual(at1016.sessions[2].otf, { dir: null, n: 0, from: null });
+  assert.equal(C.read(at1016, x => x.toFixed(2)).some(r => r.k === 'in control'), false, 'two finished half hours: no line yet');
+});
+
+test('read: the day\'s open interest says that it is the day\'s, and why it can differ from the card', () => {
+  const up = { day: '2026-12-24', mins: withOI(HH([[1300, 1310], [1304, 1312], [1306, 1314], [1308, 1316], [1310, 1318], [1312, 1320]]), 100000, 101000) };
+  const row = C.read(C.build([D1, D2, up]), x => x.toFixed(2)).find(r => r.k === 'OI on the day');
+  assert.equal(row.v, '+1.00 % · long build-up');
+  assert.match(row.t, /last 30 minutes/);
+});
+
+test('refs: measured from the price it is given (the live price), else from the model\'s own last price', () => {
+  const M = C.build([D1, D2, D3]);
+  assert.equal(C.refs(M, 3).last, 1329);
+  assert.equal(C.refs(M, 3, 5, null).last, 1329);
+  const R = C.refs(M, 3, 5, 1331);      // the price has moved on since the last stored minute
+  assert.equal(R.last, 1331);
+  assert.deepEqual(R.above, []);
+  assert.deepEqual(R.below.slice(0, 3).map(x => [x.t, x.p]), [['poor H 23 Dec', 1330], ['IB ×2', 1330], ['heavy vol', 1325.5]]);
+  assert.equal(R.below[0].pct, 0.08);
+});
+
+test('layout: on a small canvas the plot, the delta strip, the OI strip and the footers stand one under the other and stay on it', () => {
+  const M = C.build([D1, D2, { day: '2026-12-24', mins: withOI(D3.mins, 100000, 101000) }]);
+  for (const [W, H] of [[340, 420], [301, 682], [621, 650]]) {
+    const L = C.layout(M, W, H, { ...VIEW, oi: 1 });
+    assert.equal(L.Ho, 34);
+    assert.ok(L.Hp >= 60, `plot ${L.Hp} at ${W}x${H}`);
+    assert.ok(L.yd0 >= L.pT + L.Hp, 'the delta strip begins under the plot');
+    assert.ok(L.yo0 >= L.yd0 + L.Hd, 'the OI strip begins under the delta strip');
+    assert.ok(L.ys0 >= L.yo0 + L.Ho, 'the footers begin under the OI strip');
+    assert.ok(L.ys0 + L.Hs <= H, `the footers end at ${L.ys0 + L.Hs} on a canvas ${H} high`);
+    L.slots.forEach(q => { assert.ok(q.x1 > q.x0 && q.let.w > 0 && q.rh > 0, 'every session has room'); });
+  }
+});

@@ -382,3 +382,181 @@ test('the day shown need not be stored yet, and a new year is a new month', () =
   assert.equal(T.anchorDay(['2026-12-31', '2026-12-01'], '2027-01-04'), null);                  // nothing of the month stored: the day's own first price
   assert.equal(T.anchorDay(['2026-10-01', '2026-09-30'], '2026-10-15'), '2026-10-01');
 });
+
+// ---- reads added for the fuller profile view: how the session opened, who is in control, the shape, balance, volume nodes, OI ----
+// a path of one-minute bars through the prices given as [minute, price] points, joined by straight lines
+const path1 = (pts, extra = {}) => { const out = []; for (let k = 0; k + 1 < pts.length; k++) { const [m0, p0] = pts[k], [m1, p1] = pts[k + 1]; for (let m = m0; m < m1; m++) { const a = p0 + (p1 - p0) * (m - m0) / (m1 - m0), b = p0 + (p1 - p0) * (m + 1 - m0) / (m1 - m0); out.push({ m, o: a, h: Math.max(a, b), l: Math.min(a, b), c: b, v: 10, ...extra }); } } return out; };
+
+test('opening type: a drive leaves the open at once and holds', () => {
+  assert.deepEqual(T.openType(path1([[0, 100], [30, 115]])), { type: 'drive', dir: 'up', done: false });
+  assert.deepEqual(T.openType(path1([[0, 100], [30, 88], [40, 88]])), { type: 'drive', dir: 'down', done: true });
+});
+
+test('opening type: a test the other way first, then a drive through the open', () => {
+  // down 3 in five minutes, then up 13 from there: the dip is 23 % of the half hour's range
+  assert.deepEqual(T.openType(path1([[0, 100], [5, 97], [30, 110]])), { type: 'test-drive', dir: 'up', done: false });
+  assert.deepEqual(T.openType(path1([[0, 100], [5, 103], [30, 90]])), { type: 'test-drive', dir: 'down', done: false });
+});
+
+test('opening type: a first move of over 40 % of the range that is rejected and reversed', () => {
+  assert.deepEqual(T.openType(path1([[0, 100], [10, 106], [30, 94]])), { type: 'rejection-reverse', dir: 'down', done: false });
+  assert.deepEqual(T.openType(path1([[0, 100], [10, 94], [30, 106]])), { type: 'rejection-reverse', dir: 'up', done: false });
+});
+
+test('opening type: both ways around the open without holding either is an auction', () => {
+  assert.deepEqual(T.openType(path1([[0, 100], [8, 102], [18, 98], [30, 100.2]])), { type: 'auction', dir: null, done: false });
+  assert.deepEqual(T.openType(path1([[0, 100], [30, 100]])), { type: 'auction', dir: null, done: false });      // no range at all
+  // up at once, but half of it given back by the end of the half hour: not a drive
+  assert.deepEqual(T.openType(path1([[0, 100], [15, 110], [30, 105]])), { type: 'auction', dir: null, done: false });
+});
+
+test('opening type: nothing before fifteen minutes are in, and nothing after the first half hour changes it', () => {
+  // on 300 real stock-sessions the type named after five minutes was another one at 09:45 in half of them
+  assert.equal(T.openType(path1([[0, 100], [14, 104]])), null);
+  assert.equal(T.openType([]), null);
+  assert.deepEqual(T.openType(path1([[0, 100], [15, 104]])), { type: 'drive', dir: 'up', done: false });
+  // a drive up in the first half hour, then a collapse: still a drive up, and the half hour is over
+  assert.deepEqual(T.openType(path1([[0, 100], [30, 115], [90, 80]])), { type: 'drive', dir: 'up', done: true });
+});
+
+const PER = (hl) => hl.map(([h, l], j) => ({ j, s: T.letter(j), h, l }));
+
+test('one-time framing: lows that hold for two half hours or more = up, highs that hold = down', () => {
+  assert.deepEqual(T.otf(PER([[110, 100], [112, 101], [113, 102], [115, 103]])), { dir: 'up', n: 3, from: 'A' });
+  assert.deepEqual(T.otf(PER([[110, 100], [112, 101], [111, 99], [113, 100], [114, 101]])), { dir: 'up', n: 2, from: 'C' });
+  assert.deepEqual(T.otf(PER([[110, 100], [109, 97], [108, 95], [107, 96]])), { dir: 'down', n: 3, from: 'A' });
+});
+
+test('one-time framing: one comparison is not enough, and half hours inside each other say nothing', () => {
+  assert.deepEqual(T.otf(PER([[110, 100], [112, 101]])), { dir: null, n: 0, from: null });
+  assert.deepEqual(T.otf(PER([[110, 100]])), { dir: null, n: 0, from: null });
+  assert.deepEqual(T.otf([]), { dir: null, n: 0, from: null });
+  // each half hour inside the one before: its low held and its high held
+  assert.deepEqual(T.otf(PER([[110, 100], [109, 101], [108, 102]])), { dir: null, n: 0, from: null });
+  // a lower low in the last half hour ends a run of rising lows
+  assert.deepEqual(T.otf(PER([[110, 100], [112, 101], [113, 102], [114, 101.5]])), { dir: null, n: 0, from: null });
+});
+
+// half hours given as [low, high] at prices near 1,300 (a row is ₹1)
+const HH = list => [].concat(...list.map(([l, h], j) => fill(j * 30, j * 30 + 29, l, h)));
+
+test('shape: nothing in the first two hours, then balanced when the letters sit in the middle', () => {
+  assert.equal(T.shape(T.profile(HH([[1300, 1310], [1302, 1308], [1303, 1307]]))), null);
+  assert.deepEqual(T.shape(T.profile(HH([[1300, 1310], [1302, 1308], [1303, 1307], [1303, 1307], [1302, 1308], [1300, 1310]]))), { type: 'D' });
+});
+
+test('shape: P = wide at the top with a thin stem below, b = the mirror', () => {
+  assert.deepEqual(T.shape(T.profile(HH([[1300, 1310], [1306, 1310], [1306, 1310], [1306, 1310], [1306, 1310], [1306, 1310]]))), { type: 'P' });
+  assert.deepEqual(T.shape(T.profile(HH([[1300, 1310], [1300, 1304], [1300, 1304], [1300, 1304], [1300, 1304], [1300, 1304]]))), { type: 'b' });
+});
+
+test('shape: two distributions joined by single prints, with the join and each part\'s busiest price', () => {
+  const P = T.profile(HH([[1300, 1304], [1300, 1304], [1300, 1304], [1300, 1312], [1310, 1314], [1310, 1314], [1310, 1314]]));
+  assert.deepEqual(T.shape(P), { type: 'double', lo: 1305, hi: 1310, pocs: [1302.5, 1312.5] });      // of equally busy rows the one nearer the middle of its part
+});
+
+test('shape: thin when no price was traded in more than a third of the half hours', () => {
+  const P = T.profile(HH([[1300, 1302], [1302, 1304], [1304, 1306], [1306, 1308], [1308, 1310], [1310, 1312], [1312, 1314], [1314, 1316]]));
+  assert.deepEqual(T.shape(P), { type: 'thin' });
+});
+
+test('balance: how many sessions before today kept their value over yesterday\'s', () => {
+  const va = (val, vah) => ({ val, vah });
+  assert.deepEqual(T.balance([va(100, 110), va(104, 112), va(103, 109), va(105, 108)]), { n: 3, lo: 100, hi: 112 });
+  assert.deepEqual(T.balance([va(80, 90), va(104, 112), va(103, 109), va(105, 108)]), { n: 2, lo: 103, hi: 112 });
+  // an earlier session that overlaps yesterday's value by under half of the smaller one does not count
+  assert.deepEqual(T.balance([va(100, 105), va(104, 112), va(103, 109), va(105, 108)]), { n: 2, lo: 103, hi: 112 });
+  assert.equal(T.balance([va(120, 130), va(103, 109), va(105, 108)]), null);      // yesterday stands alone
+  assert.equal(T.balance([va(103, 109), va(105, 108)]), null);
+  assert.equal(T.balance([va(105, 108)]), null);
+  assert.equal(T.balance([va(100, 110), null, va(103, 109), va(105, 108)]), null);      // a missing session ends the run
+});
+
+test('volume nodes: the heavy prices and the thin ones between them', () => {
+  const V = vs => ({ row: 1, rows: vs.map((v, k) => ({ i: 1300 + k, p: 1300 + k, v })) });
+  const two = T.nodes(V([1, 2, 5, 9, 5, 2, 1, 1, 2, 6, 10, 6, 2, 1]));
+  assert.deepEqual(two.hvn.map(x => x.p), [1303.5, 1310.5]);
+  assert.equal(two.lvn.length, 1);
+  assert.ok(two.lvn[0].p > 1305 && two.lvn[0].p < 1309, 'the thin price lies between the two heavy ones');
+  assert.deepEqual(T.nodes(V([1, 3, 6, 9, 6, 3, 1])), { hvn: [{ p: 1303.5, i: 1303, v: 9 }], lvn: [] });
+  // a dip that stays over 60 % of the lower peak does not split one node into two
+  const one = T.nodes(V([1, 5, 9, 8, 9, 5, 1]));
+  assert.equal(one.hvn.length, 1); assert.equal(one.lvn.length, 0);
+  assert.deepEqual(T.nodes(null), { hvn: [], lvn: [] });
+  assert.deepEqual(T.nodes(V([])), { hvn: [], lvn: [] });
+});
+
+test('half hours carry the open interest at their end and its change', () => {
+  const oi = (m0, m1, l, h, a, b) => fill(m0, m1, l, h).map((x, k, all) => ({ ...x, oi: Math.round(a + (b - a) * (k + 1) / all.length) }));
+  const per = T.periods([...oi(0, 29, 1300, 1310, 1000, 1100), ...oi(30, 59, 1295, 1305, 1100, 1050)]);
+  assert.equal(per[0].oi, 1100); assert.equal(per[0].doi, 97);      // against the first bar's own open interest (1,003)
+  assert.equal(per[1].oi, 1050); assert.equal(per[1].doi, -50);
+  const none = T.periods(fill(0, 59, 1300, 1310));
+  assert.equal(none[0].oi, null); assert.equal(none[0].doi, null);
+});
+
+test('build-up: price and open interest together name what a half hour was', () => {
+  assert.equal(T.buildup(2, 500, 100000), 'long-buildup');
+  assert.equal(T.buildup(2, -500, 100000), 'short-covering');
+  assert.equal(T.buildup(-2, 500, 100000), 'short-buildup');
+  assert.equal(T.buildup(-2, -500, 100000), 'long-unwinding');
+  assert.equal(T.buildup(2, 90, 100000), null);      // under 0.1 % of the open interest: nothing to name
+  assert.equal(T.buildup(2, 200, 100000, 0.0025), null);      // a floor of its own, for a whole session
+  assert.equal(T.buildup(2, 300, 100000, 0.0025), 'long-buildup');
+  assert.equal(T.buildup(0, 500, 100000), null);
+  assert.equal(T.buildup(2, null, 100000), null);
+  assert.equal(T.buildup(2, 500, 0), null);
+});
+
+test('vwap: the session\'s volume-weighted price as the charts draw it, null without volume', () => {
+  const a = { m: 0, o: 100, h: 102, l: 98, c: 100, v: 10 }, b = { m: 1, o: 100, h: 106, l: 100, c: 106, v: 30 };
+  assert.equal(T.vwap([a]), 100);
+  assert.equal(T.vwap([a, b]), 103);      // (100 x 10 + 104 x 30) / 40
+  assert.equal(T.vwap([{ ...a, v: 0 }]), null);
+  assert.equal(T.vwap([]), null);
+});
+
+// ---- after the independent review of the fuller view: a half hour that has only begun says nothing yet ----
+test('half hours: one is done once its last minute is stored, and the profile counts those', () => {
+  const mins = [...HH([[1300, 1310], [1302, 1308]]), bar(60, 1305, 1305)];      // A and B whole, one print of C
+  assert.deepEqual(T.periods(mins).map(q => q.done), [true, true, false]);
+  assert.deepEqual(T.periods(HH([[1300, 1310], [1302, 1308]])).map(q => q.done), [true, true]);
+  const P = T.profile(mins);
+  assert.equal(P.held, 3);
+  assert.equal(P.fin, 2);
+  const late = T.profile([bar(105, 1300, 1301)]);      // a session whose stored bars are one bar of D
+  assert.equal(late.held, 1);
+  assert.equal(late.fin, 0);
+});
+
+test('one-time framing: the half hour still forming never lengthens a run, but a new low or high in it ends one', () => {
+  const up = [[1300, 1310], [1302, 1312], [1304, 1314]];      // each low above the one before
+  assert.deepEqual(T.otf(T.periods([...HH(up.slice(0, 2)), bar(60, 1306, 1306)])), { dir: null, n: 0, from: null });      // A, B and one print of C: one comparison
+  assert.deepEqual(T.otf(T.periods([...HH(up), bar(90, 1308, 1308)])), { dir: 'up', n: 2, from: 'A' });      // the print of D holds, and is not counted
+  assert.deepEqual(T.otf(T.periods([...HH(up), bar(90, 1303, 1303)])), { dir: null, n: 0, from: null });      // D has already gone under C's low
+  const dn = [[1304, 1314], [1302, 1312], [1300, 1310]];
+  assert.deepEqual(T.otf(T.periods([...HH(dn), bar(90, 1305, 1305)])), { dir: 'down', n: 2, from: 'A' });
+  assert.deepEqual(T.otf(T.periods([...HH(dn), bar(90, 1311, 1311)])), { dir: null, n: 0, from: null });      // D has already gone over C's high
+});
+
+test('shape: nothing until four half hours are finished, however many have begun', () => {
+  const three = [[1300, 1310], [1302, 1308], [1303, 1307]];
+  assert.equal(T.shape(T.profile([...HH(three), bar(90, 1305, 1305)])), null);      // 10:45, the first print of D
+  assert.equal(T.shape(T.profile([...HH(three), ...fill(90, 118, 1303, 1307)])), null);      // 11:13: D is a minute short
+  assert.deepEqual(T.shape(T.profile([...HH(three), ...fill(90, 119, 1303, 1307)])), { type: 'D' });
+  assert.equal(T.shape(T.profile([bar(105, 1300, 1301)])), null);      // stored bars that begin at 11:00: one bar is not a thin day
+});
+
+test('opening type: nothing when the stored bars begin after the first five minutes', () => {
+  assert.equal(T.openType(path1([[20, 1300], [45, 1310]])), null);
+  assert.equal(T.openType(path1([[5, 1300], [45, 1310]])), null);
+  assert.deepEqual(T.openType(path1([[4, 1300], [45, 1310]])), { type: 'drive', dir: 'up', done: true });
+});
+
+test('volume nodes: each one names its row, also where a row is one paisa', () => {
+  const rows = [10.78, 10.79, 10.80, 10.81, 10.82, 10.83, 10.84, 10.85].map((p, k) => ({ i: Math.round(p * 100), p, v: [5, 20, 90, 10, 1, 1, 70, 8][k] }));
+  const N = T.nodes({ row: 0.01, rows });
+  assert.deepEqual(N.hvn.map(q => q.i), [1080, 1084]);
+  assert.deepEqual(N.lvn.map(q => q.i), [1082]);
+  assert.deepEqual(N.hvn.map(q => q.v), [90, 70]);
+});
