@@ -273,3 +273,20 @@ test('read: an extension that is a small part of the first hour is said as under
   const M = C.build([{ day: '2026-12-24', mins: [...fill(0, 59, 1300, 1340), ...fill(60, 100, 1310, 1341.5)] }]);
   assert.equal(of(M, 'beyond it'), '↑ 1.50 (<0.1×) by C');
 });
+
+// ---- a steady row height: the page can hand build() the stock's row for the month ----
+test('build: a given base row is used for every session in place of the last session\'s own', () => {
+  const nat = C.build([D1, D2, D3]);
+  assert.equal(nat.sessions[2].row, 1);                                   // near 1,300 the row of the day's own first price is ₹1
+  const M = C.build([D1, D2, D3], { base: 2 });
+  assert.deepEqual(M.sessions.map(s => s.row), [2, 2, 2]);
+  assert.deepEqual(M.sessions.map(s => s.base), [2, 2, 2]);
+  assert.equal(M.sessions[0].P.row, 2);
+  assert.equal(M.sessions[0].P.rows.length, 6);                           // 1,300–1,310 in ₹2 rows: 1,300 … 1,310
+  // the row buttons multiply the given base
+  const M2 = C.build([D1, D2, D3], { base: 2, mul: 5 });
+  assert.deepEqual(M2.sessions.map(s => s.row), [10, 10, 10]);
+  assert.deepEqual(M2.sessions.map(s => s.base), [2, 2, 2]);
+  // no base, or 0: as before
+  assert.deepEqual(C.build([D1, D2, D3], { base: 0 }).sessions.map(s => s.row), [1, 1, 1]);
+});

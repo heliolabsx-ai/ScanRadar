@@ -226,5 +226,18 @@
     return out;
   }
 
-  root.ScanTPO = { profile, volume, ends, periods, singles, stats, dayType, typeLabel, migration, openWhere, untouched, rowSize, periodOf, letter, where, PERIOD, VA };
+  // The session a stock's row height is taken from: the first stored session of the shown day's calendar month, never one after
+  // the day (a replay looks at nothing later). A row from each day's own first price changed from one day to the next for a
+  // stock near a step of the ladder (TRENT around 3,194: ₹2 on 24 Dec 2026, ₹2.5 on the 23rd and the 28th), and yesterday's
+  // levels then read differently today than they did yesterday. A month, not a quarter: on 24 Dec 2026 the row of 1 October was
+  // a step off for 8 stocks of 30, the row of 1 December for 2. null = no such session: the day's own first price is used.
+  function anchorDay(days, day) {
+    if (!day) return null;
+    const m = day.slice(0, 8) + '01';
+    let best = null;
+    (days || []).forEach(d => { if (d >= m && d <= day && (best == null || d < best)) best = d; });
+    return best;
+  }
+
+  root.ScanTPO = { profile, volume, ends, periods, singles, stats, dayType, typeLabel, migration, openWhere, untouched, rowSize, anchorDay, periodOf, letter, where, PERIOD, VA };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

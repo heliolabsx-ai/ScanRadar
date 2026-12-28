@@ -362,3 +362,23 @@ test('a point of control is touched by a later session that trades anywhere in i
   assert.equal(by({ poc: 60.4, lo: 60.15, hi: 60.9 }), null);      // 60.15 is the next row
   assert.equal(by({ poc: 59.8, lo: 59.4, hi: 60.05 }), null);
 });
+
+// ---- a steady row height: set from the first stored session of the shown day's month, not from each day's own first price ----
+test("the row's anchor is the first stored session of the day's month, never one after the day", () => {
+  const days = ['2026-12-28', '2026-12-24', '2026-12-23', '2026-12-01', '2026-11-30', '2026-11-02', '2026-08-31', '2026-08-18'];
+  assert.equal(T.anchorDay(days, '2026-12-28'), '2026-12-01');
+  assert.equal(T.anchorDay(days, '2026-12-23'), '2026-12-01');
+  assert.equal(T.anchorDay(days, '2026-12-01'), '2026-12-01');          // the month's first session anchors itself
+  assert.equal(T.anchorDay(days, '2026-11-30'), '2026-11-02');          // the month before: its own first stored session
+  assert.equal(T.anchorDay(days, '2026-08-31'), '2026-08-18');          // the first stored month begins where the store begins
+  assert.equal(T.anchorDay(['2026-12-05'], '2026-12-02'), null);        // a replay never looks at a later session
+  assert.equal(T.anchorDay([], '2026-12-28'), null);
+  assert.equal(T.anchorDay(null, '2026-12-28'), null);
+});
+
+test('the day shown need not be stored yet, and a new year is a new month', () => {
+  assert.equal(T.anchorDay(['2026-12-24', '2026-12-01'], '2026-12-28'), '2026-12-01');          // a running session before its first candle
+  assert.equal(T.anchorDay(['2027-01-01', '2026-12-31', '2026-12-01'], '2027-01-04'), '2027-01-01');
+  assert.equal(T.anchorDay(['2026-12-31', '2026-12-01'], '2027-01-04'), null);                  // nothing of the month stored: the day's own first price
+  assert.equal(T.anchorDay(['2026-10-01', '2026-09-30'], '2026-10-15'), '2026-10-01');
+});

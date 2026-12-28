@@ -30,7 +30,8 @@
   // earlier sessions that no later session has traded at. The last session also carries dev: its point of control and value
   // area as they stood at the end of each of its half hours (the last entry is the session's own).
   function build(list, opts) {
-    const mul = (opts && opts.mul) || 1, sessions = [], have = (list || []).filter(s => s.mins && s.mins.length), P0 = have.length ? TP.profile(have[have.length - 1].mins) : null;
+    // opts.base = the stock's row for the month (the page works it out, see ScanTPO.anchorDay); without it the last session's own
+    const mul = (opts && opts.mul) || 1, sessions = [], have = (list || []).filter(s => s.mins && s.mins.length), P0 = have.length ? TP.profile(have[have.length - 1].mins, opts && opts.base ? { row: opts.base } : undefined) : null;
     const base = P0 ? P0.row : 0, row = P0 ? Math.round(base * 100 * mul) / 100 : 0, o = { row };
     if (P0) have.forEach(s => {
       const P = TP.profile(s.mins, o);
@@ -357,7 +358,8 @@
       ctx.strokeStyle = th.line; ctx.beginPath(); ctx.moveTo(pL, ym); ctx.lineTo(xAx, ym); ctx.stroke();
       L.slots.forEach(sl => {
         const s = model.sessions[sl.k], st = sl.strip, hp = h && h.k === sl.k && h.j != null ? h.j : null;
-        if (s.delta == null || !dmax) { font(10); ctx.fillStyle = th.muted; ctx.globalAlpha = .75; ctx.fillText(fitT(['no buy / sell split stored', 'no split stored', 'no split'], sl.x1 - sl.x0 - 12), sl.x0 + 6, ym - 5); ctx.globalAlpha = 1; return; }
+        if (s.delta == null || !dmax) { if (!s.vol) return;      // a session with no volume yet (its first minute) has nothing to say
+          font(10); ctx.fillStyle = th.muted; ctx.globalAlpha = .75; ctx.fillText(fitT(['no buy / sell split stored', 'no split stored', 'no split'], sl.x1 - sl.x0 - 12), sl.x0 + 6, ym - 5); ctx.globalAlpha = 1; return; }
         if (hp != null) { ctx.fillStyle = th.fg; ctx.globalAlpha = .07; ctx.fillRect(st.x0 + hp * st.col, y0, st.col, L.Hd); ctx.globalAlpha = 1; }
         s.per.forEach(q => { if (!q.d) return; const hg = Math.max(1, Math.abs(q.d) / dmax * half), w = Math.max(1, st.col * .7); ctx.fillStyle = q.d > 0 ? th.bull : th.bear; ctx.globalAlpha = hp === q.j ? 1 : .8; ctx.fillRect(st.x0 + q.j * st.col + (st.col - w) / 2, q.d > 0 ? ym - hg : ym, w, hg); });
         ctx.globalAlpha = 1;

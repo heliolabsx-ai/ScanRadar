@@ -13,8 +13,8 @@
 <script src="trades.js?v=5e3d8fa"></script>
 <script src="alarms.js?v=eb3a7a1"></script>
 <script src="structure.js?v=3c626a4"></script>
-<script src="tpo.js?v=fc035b9"></script>
-<script src="tpo-chart.js?v=76a850f"></script>
+<script src="tpo.js?v=e065681"></script>
+<script src="tpo-chart.js?v=91ade22"></script>
 <script src="practice.js?v=56630d7"></script>
 <script src="watchlist.js?v=fb15d1f"></script>
 <style>
@@ -665,6 +665,15 @@ S.ov = Object.assign({}, OV_DEF, (() => { try{ return JSON.parse(localStorage.ge
 S.swing = (() => { try{ return [2,3,5].includes(+localStorage.getItem('chart.swing')) ? +localStorage.getItem('chart.swing') : 3; }catch(e){ return 3; } })();
 // The TPO profile view of the stock panel (S.pmode, kept for the life of the page): its switches, kept per browser, and how many earlier sessions it reads.
 const TC = ScanTPOChart, PV_DEF = {n:3, split:1, vol:1, delta:1, marks:1, naked:1, comp:1, mul:1}, PROF_LOAD = 9;
+// A stock's TPO row height is set once a month (ScanTPO.anchorDay): from the first price of the first stored session of the shown
+// day's month, so yesterday's levels read today as they read yesterday (a row from each day's own first price went from ₹2 to ₹2.5
+// overnight for a stock near a step of the ladder). The price is read once per stock and month; until it is known, on the month's
+// first session, or when that session holds no candle of the stock, the day's own first price decides (baseRow = 0).
+const rowAnchor = {};
+const anchorOf = (sym, day) => { const d = TP.anchorDay(S.days || [], day); return d && d !== day ? sym + '|' + d : null; };
+async function loadAnchor(sym, day){ const k = anchorOf(sym, day); if(!k || k in rowAnchor) return; try{ const r = await api(`/api/candles/${sym}?day=${k.split('|')[1]}`), c = (r.candles || [])[0]; rowAnchor[k] = c ? +c.o : 0; }catch(e){} }
+const baseRow = (sym, day) => { const k = anchorOf(sym, day), p = k ? rowAnchor[k] : 0; return p ? TP.rowSize(p) : 0; };
+const tpoOn = () => !!(S.ov.tpo || S.ov.vp || S.ov.dp);
 S.pv = Object.assign({}, PV_DEF, (() => { try{ return JSON.parse(localStorage.getItem('chart.pv') || '{}'); }catch(e){ return {}; } })());
 if(![2,3,5,10].includes(S.pv.n)) S.pv.n = 3; if(![1,2,5].includes(S.pv.mul)) S.pv.mul = 1;
 S.pmode = false;
@@ -742,8 +751,8 @@ function renderProfileCtl(el, a){
 // The model behind the profile: the loaded sessions before the day and the day itself cut at the as-of minute, built once per stock, minute and row height.
 function profModel(a){
   const day = S.day || todayIST(), at = S.at || '15:30', today = cutAt(chartCache.data || [], at).map(c => ({...c, m: minIdx(c)})), prev = (chartCache.prevList || []).filter(p => p.candles.length);
-  const key = [a.symbol, day, at, today.length, prev.length, S.pv.mul].join('|');
-  if(!chartCache.pm || chartCache.pm.key !== key) chartCache.pm = Object.assign(TC.build(prev.map(p => ({day: p.day, mins: p.candles.map(c => ({...c, m: minIdx(c)}))})).concat(today.length ? [{day, mins: today}] : []), {mul: S.pv.mul}), {key, sym: a.symbol, day, at, hasToday: today.length > 0});
+  const base = baseRow(a.symbol, day), key = [a.symbol, day, at, today.length, prev.length, S.pv.mul, base].join('|');
+  if(!chartCache.pm || chartCache.pm.key !== key) chartCache.pm = Object.assign(TC.build(prev.map(p => ({day: p.day, mins: p.candles.map(c => ({...c, m: minIdx(c)}))})).concat(today.length ? [{day, mins: today}] : []), {mul: S.pv.mul, base}), {key, sym: a.symbol, day, at, hasToday: today.length > 0});
   return chartCache.pm;
 }
 function drawProfile(a, cv){
@@ -758,7 +767,7 @@ function drawProfile(a, cv){
   TC.draw(ctx, M, L, th, {hover: hoverXY, fmt, K, marks: !!S.pv.marks, naked: !!S.pv.naked, note: !M.hasToday ? '' : S.following && !S.day ? 'live' : M.at !== '15:30' ? 'at ' + M.at : ''});
   if(!readout) return;
   const h = hoverXY ? TC.hit(L, hoverXY.x, hoverXY.y) : null, T = M.sessions[M.sessions.length - 1];
-  readout.textContent = h ? TC.describe(M, L, h, fmt, K) : !T ? `no stored session for ${a.symbol}` : `TPO profile · ${L.slots.length} session${L.slots.length > 1 ? 's' : ''}${L.slots.length < S.pv.n ? ` of ${S.pv.n} (no more stored)` : ''} · ₹${+T.row.toFixed(2)} a row · a letter a half hour, A = 09:15${L.slots.some(q => q.mode === 'blocks') ? ' · rows too thin for letters here: press + or ×2' : ''}${L.auto && !L.all ? ' · press all for every session whole' : ''}${M.sessions.some(q => q.delta == null) ? ' · a backfilled session has no delta' : ''}`;
+  readout.textContent = h ? TC.describe(M, L, h, fmt, K) : !T ? `no stored session for ${a.symbol}` : `TPO profile · ${L.slots.length} session${L.slots.length > 1 ? 's' : ''}${L.slots.length < S.pv.n ? ` of ${S.pv.n} (no more stored)` : ''} · ₹${+T.row.toFixed(2)} a row · a letter a half hour, A = 09:15${L.slots.some(q => q.mode === 'blocks') ? ' · rows too thin for letters here: press + or ×2' : ''}${L.auto && !L.all ? ' · press all for every session whole' : ''}${M.sessions.some(q => q.delta == null && q.vol > 0) ? ' · a backfilled session has no delta' : ''}`;
 }
 function renderChartCtl(el, a){
   if(!el) return;
@@ -774,7 +783,10 @@ function renderChartCtl(el, a){
    ${curTf() === '1m' && S.cdays === 1 ? `<button class="ov" data-fit>${S.cfull ? 'last 2 h' : 'fit day'}</button>` : ''}${S.lbA ? '' : `<button class="ov ${S.ctlOpen ? 'on' : ''}" data-gear title="Show or hide the chart overlays">⚙</button><button class="expand" title="Open the stock panel (or click the chart)">⤢ enlarge</button>`}`;
   const g = el.querySelector('[data-gear]'); if(g) g.onclick = () => { S.ctlOpen = !S.ctlOpen; renderChartCtl(el, a); };
   el.querySelectorAll('[data-days]').forEach(b => b.onclick = () => { S.cdays = +b.dataset.days; S.cview = null; chartCache.calc = null; hoverIdx = null; renderChartCtl(el, a); loadAndDraw(a); });
-  el.querySelectorAll('[data-ov]').forEach(b => b.onclick = () => { S.ov[b.dataset.ov] = S.ov[b.dataset.ov] ? 0 : 1; saveOv(); b.classList.toggle('on', !!S.ov[b.dataset.ov]); drawChart(a); if(b.dataset.ov === 'tpo' || b.dataset.ov === 'vp') fillStructureUI(); });
+  el.querySelectorAll('[data-ov]').forEach(b => b.onclick = () => { S.ov[b.dataset.ov] = S.ov[b.dataset.ov] ? 0 : 1; saveOv(); b.classList.toggle('on', !!S.ov[b.dataset.ov]);
+    const k = anchorOf(a.symbol, S.day || todayIST());
+    if(tpoOn() && k && !(k in rowAnchor) && curTf() !== '1D'){ loadAndDraw(a); return; }      // the stock's row for the month is read before the first TPO band is drawn
+    drawChart(a); if(b.dataset.ov === 'tpo' || b.dataset.ov === 'vp') fillStructureUI(); });
   el.querySelectorAll('[data-swing]').forEach(b => b.onclick = () => { S.swing = +b.dataset.swing; saveOv(); chartCache.calc = null; renderChartCtl(el, a); drawChart(a); fillStructureUI(); });
   const f = el.querySelector('[data-fit]'); if(f) f.onclick = () => { S.cfull = !S.cfull; S.cview = null; renderChartCtl(el, a); drawChart(a); };
   el.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => { const v = S.cview; if(!v) return; Object.assign(v, SX.zoomStep(v, +b.dataset.zoom)); clampView(); hoverIdx = null; drawChart(a); });
@@ -824,6 +836,7 @@ async function loadAndDraw(a){
       clearTimeout(chartCache.retry);
       if(chartCache.prevFail){ const n = chartCache.retryN = Math.min((chartCache.retryN || 0) + 1, 5); chartCache.retry = setTimeout(() => { if(chartCache.tok === tok && S.lastA === a && (!S.lbA || S.lbA._a === a)) loadAndDraw(a); }, Math.min(60000, 2500 * 2 ** n)); }
       else chartCache.retryN = 0;
+      if(profOn() || tpoOn()){ const had = baseRow(a.symbol, day); await loadAnchor(a.symbol, day); if(chartCache.tok !== tok) return; if(baseRow(a.symbol, day) !== had){ chartCache.calc = null; chartCache.pm = null; } }
     }
   }catch(e){ return; }
   const stillCurrent = S.lbA ? S.lbA.symbol === a.symbol : S.view === 'practice' ? PX.sym === a.symbol : S.view === 'patterns' ? (S.psel && S.psel.symbol === a.symbol) : S.view === 'watch' ? S.wsel === a.symbol : S.view === 'trades' ? !!(tradeSel() && tradeSel().symbol === a.symbol) : S.view === 'alarms' ? !!(alarmSel() && alarmSel().symbol === a.symbol) : S.selected === a.symbol;
@@ -903,9 +916,10 @@ function drawChart(a){
   let tpoHov = '';
   if(S.ov.tpo || S.ov.vp || S.ov.dp){
     if(CC.tpo === undefined){ const of = d => ser.ms.filter(c => c.day === d), yb = ser.msStruct.filter(c => c.day !== ser.day);
-      CC.tpo = TP.profile(of(ser.day)) || null; const ro = CC.tpo ? {row: CC.tpo.row} : undefined;      // one grid: the shown day's rows for the sessions before it too, as in the TPO profile view
+      const br = baseRow(a.symbol, ser.day);                                                           // the stock's row for the month; 0 = from the day's own first price
+      CC.tpo = TP.profile(of(ser.day), br ? {row: br} : undefined) || null; const ro = CC.tpo ? {row: CC.tpo.row} : undefined;      // one grid: the shown day's rows for the sessions before it too, as in the TPO profile view
       CC.tpoBy = {}; ser.days.forEach(d => { CC.tpoBy[d] = d === ser.day ? CC.tpo : TP.profile(of(d), ro); }); CC.tpoPrev = TP.profile(yb, ro);
-      CC.ends = TP.ends(CC.tpo); CC.endsPrev = TP.ends(CC.tpoPrev); CC.vp = TP.volume(of(ser.day)); CC.vpPrev = TP.volume(yb, ro); }
+      CC.ends = TP.ends(CC.tpo); CC.endsPrev = TP.ends(CC.tpoPrev); CC.vp = TP.volume(of(ser.day), ro); CC.vpPrev = TP.volume(yb, ro); }
     const tc = C('--tpo'), vc = C('--vp'), am = C('--amber'), mu = C('--muted'), fg = C('--fg'), P = CC.tpo, Q = CC.tpoPrev, V = CC.vp, VQ = CC.vpPrev, yEnd = pT + Hp, cy = p => Math.max(pT, Math.min(yEnd, Y(p)));
     const area = (p1, p2, xa, xb, al) => { const y1 = cy(p1), y2 = cy(p2); if(y2 - y1 < 1 || xb - xa < 1) return; ctx.fillStyle = tc; ctx.globalAlpha = al; ctx.fillRect(xa, y1, xb - xa, y2 - y1); ctx.globalAlpha = 1; };
     const line = (p, col, dash, w, xa, al) => { ctx.globalAlpha = al; const ok = hline(p, col, dash, w, xa); ctx.globalAlpha = 1; return ok; };
@@ -968,7 +982,7 @@ function drawChart(a){
         ctx.save(); ctx.beginPath(); ctx.rect(dx + 1, pT, dw - 1, Hp); ctx.clip();
         V.rows.forEach(r => { const yb = Y(r.p), yt = Y(r.p + V.row); if(!r.d || yb <= pT || yt >= yEnd) return; const w = Math.max(1, Math.abs(r.d) / V.dTop * half); ctx.fillStyle = r.d > 0 ? up : dn; ctx.globalAlpha = .8; ctx.fillRect(r.d > 0 ? mx : mx - w, yt + g / 2, w, Math.max(1, yb - yt - g)); });
         ctx.globalAlpha = .6; ctx.strokeStyle = mu; ctx.beginPath(); ctx.moveTo(mx, cy(V.rows[V.rows.length - 1].p + V.row)); ctx.lineTo(mx, cy(V.rows[0].p)); ctx.stroke(); ctx.globalAlpha = 1; ctx.restore(); }
-      else { ctx.fillStyle = mu; ctx.globalAlpha = .7; ctx.fillText(dw > 50 ? 'no data' : 'n/a', dx + 7, pT + 14); ctx.globalAlpha = 1; } }
+      else if(V && V.total){ ctx.fillStyle = mu; ctx.globalAlpha = .7; ctx.fillText(dw > 50 ? 'no data' : 'n/a', dx + 7, pT + 14); ctx.globalAlpha = 1; } }      // nothing to say before the day's first volume
   }
   // candles and volume
   const vmax = Math.max(...vis.map(b => b.v || 0), 1);
