@@ -560,3 +560,26 @@ test('volume nodes: each one names its row, also where a row is one paisa', () =
   assert.deepEqual(N.lvn.map(q => q.i), [1082]);
   assert.deepEqual(N.hvn.map(q => q.v), [90, 70]);
 });
+
+test('half hours: the last one of the session (M, 15:15 to 15:30) holds fifteen minutes and is done once 15:29 is stored', () => {
+  const rise = Array.from({ length: 12 }, (_, j) => [1300 + j * 2, 1310 + j * 2]);      // A to L, every low above the one before
+  const full = [...HH(rise), ...fill(360, 374, 1324, 1334)], short = [...HH(rise), ...fill(360, 373, 1324, 1334)];
+  assert.equal(T.periods(full)[12].done, true);
+  assert.equal(T.periods(short)[12].done, false);
+  assert.equal(T.profile(full).fin, 13);
+  assert.equal(T.profile(short).fin, 12);
+  assert.deepEqual(T.otf(T.periods(full)), { dir: 'up', n: 12, from: 'A' });      // at the close M is a comparison like the others
+  assert.deepEqual(T.otf(T.periods(short)), { dir: 'up', n: 11, from: 'A' });
+});
+
+test('half hours: the bar at the clock\'s own minute is a placeholder (stub) and does not finish a half hour', () => {
+  const AB = HH([[1300, 1310], [1302, 1308]]), stub = m => bar(m, 1305, 1305, { stub: true, v: 0 });
+  assert.deepEqual(T.periods([...AB.slice(0, 59), stub(59)]).map(q => q.done), [true, false]);      // 10:14: B's last minute has only begun
+  assert.deepEqual(T.periods(AB).map(q => q.done), [true, true]);                                   // the same minute, stored whole
+  assert.deepEqual(T.periods([...AB, stub(60)]).map(q => q.done), [true, true, false]);             // 10:15: B is whole, C has begun
+  assert.equal(T.profile([...AB.slice(0, 59), stub(59)]).fin, 1);
+  assert.equal(T.profile([...AB, stub(60)]).fin, 2);
+  const rise = Array.from({ length: 12 }, (_, j) => [1300 + j * 2, 1310 + j * 2]);
+  assert.equal(T.periods([...HH(rise), ...fill(360, 373, 1324, 1334), stub(374)])[12].done, false);      // 15:29 in a replay
+  assert.equal(T.profile([stub(0)]).fin, 0);
+});

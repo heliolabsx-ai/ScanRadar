@@ -25,8 +25,12 @@
   const periodOf = (m, period) => Math.floor(m / (period || PERIOD));
   const letter = j => LETTERS[((j % LETTERS.length) + LETTERS.length) % LETTERS.length];
 
-  // A half hour is finished once its last minute is among the stored bars (last = the minute of the last one).
-  const finished = (j, last, period) => last >= (j + 1) * period - 1;
+  // A half hour is finished once its last minute is stored whole (last = the last whole minute, see wholeTo). The session
+  // ends at 15:30 (minute 375), so its last half hour, M, holds fifteen minutes and is finished with the 15:29 bar.
+  const SESSION = 375, finished = (j, last, period) => last >= Math.min((j + 1) * period, SESSION) - 1;
+  // The last minute that is stored whole: the last bar's, or the one before when that bar is the placeholder the page puts at
+  // the clock's own minute (stub: its open only). -1 without a bar.
+  const wholeTo = bars => { const z = bars[bars.length - 1]; return z ? (z.b.stub ? z.m - 1 : z.m) : -1; };
 
   // The bars of a session that count: from the bell on, with a high and a low.
   function collect(mins) {
@@ -86,7 +90,8 @@
     rows.forEach(r => { total += r.n; });
     const { poc, a, z, n } = area(rows, 'n', total, share);
     let held = 0, fin = 0;
-    lo.forEach((a, j) => { held++; if (finished(j, maxM, period)) fin++; });
+    const whole = wholeTo(bars);
+    lo.forEach((a, j) => { held++; if (finished(j, whole, period)) fin++; });
     return { row, period, rows, total, periods: lo.length, held, fin, pocRow: poc, poc: (poc.i * R + R / 2) / 100, val: rows[a].p, vah: (rows[z].i + 1) * R / 100, vaN: n,
       ib: ibh == null ? null : { h: ibh, l: ibl, done: maxM >= IB_PERIODS * period }, open, hi: H, lo: L, last: last.c != null ? last.c : last.h, from: minM };
   }
@@ -142,9 +147,9 @@
     if (!bars.length) return [];
     const first = bars[0].b, open = first.o != null ? first.o : first.l;
     const R = paise(opts.row || rowSize(open)), idx = p => Math.floor(paise(p) / R), by = {};
-    let split = false, oi0 = null, last = 0;
+    let split = false, oi0 = null;
+    const last = wholeTo(bars);
     bars.forEach(({ m, b }) => {
-      last = Math.max(last, m);
       const j = periodOf(m, period), q = by[j] || (by[j] = { j, s: letter(j), h: b.h, l: b.l, o: b.o != null ? b.o : b.l, c: null, v: 0, d: 0, oi: null, doi: null });
       q.h = Math.max(q.h, b.h); q.l = Math.min(q.l, b.l); q.c = b.c != null ? b.c : b.h; q.v += b.v > 0 ? b.v : 0;
       if (b.d) { q.d += b.d; split = true; }
