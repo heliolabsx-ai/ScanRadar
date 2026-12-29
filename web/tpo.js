@@ -289,9 +289,14 @@
 
   // The shape of a profile, by fixed rules (null until four half hours are finished): 'thin' = no price was traded in more than about a
   // third of the half hours (one-directional); 'double' = two distributions joined by single prints (lo..hi = the join, pocs
-  // = the busiest price of the lower and of the upper part), each part with a fifth of the letters or more; 'P' = two thirds
-  // of the letters in the upper half and the point of control up there (wide at the top, a thin stem below); 'b' = the
-  // mirror; else 'D' (balanced).
+  // = the busiest price of the lower and of the upper part), each part with a fifth of the letters or more; 'P' = wide at the
+  // top and thin below, by either of two readings: two thirds of the letters in the upper half with the point of control up
+  // there, or a thin stem (the rows at that end that each hold a third of the widest row's letters or fewer) over the bottom
+  // third of the rows or more, six rows or more (STEM_ROWS: on a day of a dozen rows the taper of a bell is that long) and at
+  // least twice as long as the thin rows at the top; 'b' = the mirror; else 'D' (balanced).
+  // The stem reading came on 29 Dec 2026: a long stem of one or two letters adds up (28 rows of 65 were 35.5 % of a day's
+  // letters, a hair over the 35 %), and the busiest row often sits at the top of the wide part, near the middle of the range.
+  const STEM_ROWS = 6;
   function shape(P) {
     if (!P || !P.rows.length || !(P.fin >= 4)) return null;
     const rows = P.rows, N = rows.length, R = paise(P.row), top = Math.max(...rows.map(r => r.n));
@@ -311,7 +316,14 @@
     let up = 0;
     rows.forEach((r, k) => { const c = k + 0.5; up += c > N / 2 ? r.n : c === N / 2 ? r.n / 2 : 0; });
     const share = up / P.total, pos = (P.pocRow.i - rows[0].i + 0.5) / N;
-    return { type: share >= 0.65 && pos >= 0.55 ? 'P' : share <= 0.35 && pos <= 0.45 ? 'b' : 'D' };
+    if (share >= 0.65 && pos >= 0.55) return { type: 'P' };
+    if (share <= 0.35 && pos <= 0.45) return { type: 'b' };
+    // the stem: the rows at one end that each hold a third of the widest row's letters or fewer (a single letter always counts)
+    const thin = Math.max(1, Math.floor(top / 3)), stem = (s, o) => s >= STEM_ROWS && s * 3 >= N && s >= 2 * o;
+    let above = 0, below = 0;
+    while (above < N && rows[N - 1 - above].n <= thin) above++;
+    while (below < N && rows[below].n <= thin) below++;
+    return { type: stem(above, below) ? 'b' : stem(below, above) ? 'P' : 'D' };
   }
 
   // Balance: how many sessions in a row, counted back from yesterday, kept their value area over yesterday's (an overlap of

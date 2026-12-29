@@ -450,6 +450,69 @@ test('shape: P = wide at the top with a thin stem below, b = the mirror', () => 
   assert.deepEqual(T.shape(T.profile(HH([[1300, 1310], [1300, 1304], [1300, 1304], [1300, 1304], [1300, 1304], [1300, 1304]]))), { type: 'b' });
 });
 
+// A real session the letters-by-halves rule called balanced (ATHERENERG, 29 Dec 2026, one-rupee rows): the first half hour ran
+// from the low to the high, the second stayed in the upper part, every later one in the lower 55 %. The top 43 % of the rows
+// hold one or two letters, yet those rows add up to 35.5 % of all letters, a hair over that rule's 35 %.
+const STEM_UP = [[2150.9, 2214.8], [2178, 2208.4], [2177.5, 2184.5], [2179.4, 2185.8], [2176, 2186.9], [2170, 2182.1], [2167, 2174.7],
+  [2164, 2172.5], [2165, 2170.6], [2165.5, 2172.5], [2163.6, 2168.9], [2161.8, 2170.9], [2155.1, 2169.6]];
+
+test('shape: b when a thin stem is the top third of the profile or more, however many letters the stem adds up to', () => {
+  const P = T.profile(HH(STEM_UP), { row: 1 });
+  assert.equal(P.rows.length, 65); assert.equal(P.total, 197);
+  assert.deepEqual(T.shape(P), { type: 'b' });
+});
+
+test('shape: b when single prints are the top half and the busiest price sits at the top of the wide part, near the middle of the range', () => {
+  // A from 1308 to 1340, then five half hours that each reach 1323 from further up: rows 1320-1323 hold six letters, the 17 rows above them one
+  const P = T.profile(HH([[1308, 1340], [1310, 1323], [1312, 1323], [1315, 1323], [1318, 1323], [1320, 1323]]), { row: 1 });
+  assert.equal(P.poc, 1323.5);      // of the four equal rows the one nearest the middle of the range: 47 % up, over the old rule's 45 %
+  assert.deepEqual(T.shape(P), { type: 'b' });
+});
+
+test('shape: P is the mirror: a thin stem over the bottom third or more, the wide part above it', () => {
+  const flip = list => list.map(([l, h]) => [+(4365.7 - h).toFixed(1), +(4365.7 - l).toFixed(1)]);      // the real session upside down
+  assert.deepEqual(T.shape(T.profile(HH(flip(STEM_UP)), { row: 1 })), { type: 'P' });
+  const P = T.profile(HH([[1308, 1340], [1325, 1338], [1325, 1336], [1325, 1333], [1325, 1330], [1325, 1328]]), { row: 1 });
+  assert.equal(P.poc, 1325.5);      // 53 % up: under the 55 % the letters-by-halves rule asks for
+  assert.deepEqual(T.shape(P), { type: 'P' });
+});
+
+test('shape: thin tails at both ends stay balanced unless one is at least twice the other', () => {
+  // A trades 1300-1345 alone at both ends; five more half hours make the wide part in between
+  const tails = (lo, hi) => T.shape(T.profile(HH([[1300, 1345], [lo, hi], [lo, hi], [lo, hi], [lo, hi], [lo, hi]]), { row: 1 }));
+  assert.deepEqual(tails(1316, 1329), { type: 'D' });      // 16 rows of single prints above, 16 below
+  assert.deepEqual(tails(1311, 1327), { type: 'D' });      // 18 above, 11 below: the longer one is not twice the other
+  assert.deepEqual(tails(1309, 1327), { type: 'b' });      // 18 above, 9 below
+  assert.deepEqual(tails(1318, 1334), { type: 'D' });      // 11 above, 18 below
+  assert.deepEqual(tails(1318, 1336), { type: 'P' });      // 9 above, 18 below
+});
+
+test('shape: the stem counts from a third of the rows, and only rows with a third of the widest row\'s letters or fewer', () => {
+  // six half hours over 1300-1319, the first one alone for k rows above them
+  const stem = k => T.shape(T.profile(HH([[1300, 1319 + k], [1300, 1319], [1300, 1319], [1300, 1319], [1300, 1319], [1300, 1319]]), { row: 1 }));
+  assert.deepEqual(stem(9), { type: 'D' });       // 9 rows of 29
+  assert.deepEqual(stem(10), { type: 'b' });      // 10 rows of 30
+  const foot = k => T.shape(T.profile(HH([[1300 - k, 1319], [1300, 1319], [1300, 1319], [1300, 1319], [1300, 1319], [1300, 1319]]), { row: 1 }));
+  assert.deepEqual(foot(9), { type: 'D' });       // the same below the wide part
+  assert.deepEqual(foot(10), { type: 'P' });
+  // the 13 rows above 1319 hold two letters of six (a stem), then three of six (too wide for one)
+  const top = n => T.shape(T.profile(HH([0, 1, 2, 3, 4, 5].map(j => [1300, j < n ? 1332 : 1319])), { row: 1 }));
+  assert.deepEqual(top(2), { type: 'b' });
+  assert.deepEqual(top(3), { type: 'D' });
+});
+
+test('shape: a stem is six rows or more: on a narrow day the taper of a bell is not one', () => {
+  // a real session of 12 two-rupee rows (TIINDIA, 29 Dec 2026): letters per row from the high down 3 4 5 8 11 13 13 6 3 2 2 1
+  const P = T.profile(HH([[1999, 2020.7], [2009.4, 2021], [2006, 2012.9], [2006, 2015.9], [2008.6, 2015.5], [2008.5, 2019.1], [2009.3, 2013.6],
+    [2008.9, 2011.8], [2007.8, 2011.2], [2009.3, 2016.6], [2001.4, 2013.9], [2005.5, 2015], [2009.3, 2021.5]]), { row: 2 });
+  assert.equal(P.rows.length, 12); assert.equal(P.total, 71);
+  assert.deepEqual(T.shape(P), { type: 'D' });
+  // six half hours over 1300-1309, the first one alone for k rows below them
+  const foot = k => T.shape(T.profile(HH([[1300 - k, 1309], [1300, 1309], [1300, 1309], [1300, 1309], [1300, 1309], [1300, 1309]]), { row: 1 }));
+  assert.deepEqual(foot(5), { type: 'D' });      // 5 rows of 15: a third, but under six rows
+  assert.deepEqual(foot(6), { type: 'P' });
+});
+
 test('shape: two distributions joined by single prints, with the join and each part\'s busiest price', () => {
   const P = T.profile(HH([[1300, 1304], [1300, 1304], [1300, 1304], [1300, 1312], [1310, 1314], [1310, 1314], [1310, 1314]]));
   assert.deepEqual(T.shape(P), { type: 'double', lo: 1305, hi: 1310, pocs: [1302.5, 1312.5] });      // of equally busy rows the one nearer the middle of its part
